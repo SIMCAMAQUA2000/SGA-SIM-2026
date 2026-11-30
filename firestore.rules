@@ -1,0 +1,413 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdminEmail() {
+      return isVerified() && request.auth.token.email == 'sim.agricultura.camaqua.rs@gmail.com';
+    }
+
+    function isAdmin() {
+      return isAdminEmail() || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
+    }
+
+    function isOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isOptionalBool(data, field) {
+      return !(field in data) || data[field] == null || data[field] is bool;
+    }
+
+    function isOptBoolKey(m, key) {
+      return !(key in m) || m[key] is bool;
+    }
+
+    function isValidProdutoParametros(m) {
+      return m is map && m.size() <= 20 &&
+        m.keys().hasOnly([
+          'analise_acidez', 'analise_acido_sorbico', 'analise_aerobios_mesofilos',
+          'analise_bolores_e_leveduras', 'analise_cloretos', 'analise_clostridium_perfringens',
+          'analise_enterobacteriaceae', 'analise_escherichia_coli', 'analise_estafilococos_coagulase',
+          'analise_gordura', 'analise_listeria_monocytogenes', 'analise_nitratos',
+          'analise_nitritos', 'analise_proteinas', 'analise_reacao_amido',
+          'analise_relacao_umidade_proteina', 'analise_salmonella_sp_25g', 'analise_salmonella_spp',
+          'analise_teor_de_calcio', 'analise_umidade'
+        ]) &&
+        isOptBoolKey(m, 'analise_acidez') &&
+        isOptBoolKey(m, 'analise_acido_sorbico') &&
+        isOptBoolKey(m, 'analise_aerobios_mesofilos') &&
+        isOptBoolKey(m, 'analise_bolores_e_leveduras') &&
+        isOptBoolKey(m, 'analise_cloretos') &&
+        isOptBoolKey(m, 'analise_clostridium_perfringens') &&
+        isOptBoolKey(m, 'analise_enterobacteriaceae') &&
+        isOptBoolKey(m, 'analise_escherichia_coli') &&
+        isOptBoolKey(m, 'analise_estafilococos_coagulase') &&
+        isOptBoolKey(m, 'analise_gordura') &&
+        isOptBoolKey(m, 'analise_listeria_monocytogenes') &&
+        isOptBoolKey(m, 'analise_nitratos') &&
+        isOptBoolKey(m, 'analise_nitritos') &&
+        isOptBoolKey(m, 'analise_proteinas') &&
+        isOptBoolKey(m, 'analise_reacao_amido') &&
+        isOptBoolKey(m, 'analise_relacao_umidade_proteina') &&
+        isOptBoolKey(m, 'analise_salmonella_sp_25g') &&
+        isOptBoolKey(m, 'analise_salmonella_spp') &&
+        isOptBoolKey(m, 'analise_teor_de_calcio') &&
+        isOptBoolKey(m, 'analise_umidade');
+    }
+
+    function isValidAguaParametros(m) {
+      return m is map && m.size() <= 8 &&
+        m.keys().hasOnly([
+          'analise_coliformes_totais', 'analise_escherichia_coli', 'analise_cor_aparente',
+          'analise_dureza_total', 'analise_ferro', 'analise_solidos_dissolvidos_totais',
+          'analise_turbidez', 'analise_ph'
+        ]) &&
+        isOptBoolKey(m, 'analise_coliformes_totais') &&
+        isOptBoolKey(m, 'analise_escherichia_coli') &&
+        isOptBoolKey(m, 'analise_cor_aparente') &&
+        isOptBoolKey(m, 'analise_dureza_total') &&
+        isOptBoolKey(m, 'analise_ferro') &&
+        isOptBoolKey(m, 'analise_solidos_dissolvidos_totais') &&
+        isOptBoolKey(m, 'analise_turbidez') &&
+        isOptBoolKey(m, 'analise_ph');
+    }
+
+    function isValidRequisicaoParametros(m) {
+      return m is map && m.size() <= 27 &&
+        m.keys().hasOnly([
+          'analise_acidez', 'analise_acido_sorbico', 'analise_aerobios_mesofilos',
+          'analise_bolores_e_leveduras', 'analise_cloretos', 'analise_clostridium_perfringens',
+          'analise_enterobacteriaceae', 'analise_escherichia_coli', 'analise_estafilococos_coagulase',
+          'analise_gordura', 'analise_listeria_monocytogenes', 'analise_nitratos',
+          'analise_nitritos', 'analise_proteinas', 'analise_reacao_amido',
+          'analise_relacao_umidade_proteina', 'analise_salmonella_sp_25g', 'analise_salmonella_spp',
+          'analise_teor_de_calcio', 'analise_umidade',
+          'analise_coliformes_totais', 'analise_cor_aparente', 'analise_dureza_total',
+          'analise_ferro', 'analise_solidos_dissolvidos_totais', 'analise_turbidez', 'analise_ph'
+        ]) &&
+        isOptBoolKey(m, 'analise_acidez') &&
+        isOptBoolKey(m, 'analise_acido_sorbico') &&
+        isOptBoolKey(m, 'analise_aerobios_mesofilos') &&
+        isOptBoolKey(m, 'analise_bolores_e_leveduras') &&
+        isOptBoolKey(m, 'analise_cloretos') &&
+        isOptBoolKey(m, 'analise_clostridium_perfringens') &&
+        isOptBoolKey(m, 'analise_enterobacteriaceae') &&
+        isOptBoolKey(m, 'analise_escherichia_coli') &&
+        isOptBoolKey(m, 'analise_estafilococos_coagulase') &&
+        isOptBoolKey(m, 'analise_gordura') &&
+        isOptBoolKey(m, 'analise_listeria_monocytogenes') &&
+        isOptBoolKey(m, 'analise_nitratos') &&
+        isOptBoolKey(m, 'analise_nitritos') &&
+        isOptBoolKey(m, 'analise_proteinas') &&
+        isOptBoolKey(m, 'analise_reacao_amido') &&
+        isOptBoolKey(m, 'analise_relacao_umidade_proteina') &&
+        isOptBoolKey(m, 'analise_salmonella_sp_25g') &&
+        isOptBoolKey(m, 'analise_salmonella_spp') &&
+        isOptBoolKey(m, 'analise_teor_de_calcio') &&
+        isOptBoolKey(m, 'analise_umidade') &&
+        isOptBoolKey(m, 'analise_coliformes_totais') &&
+        isOptBoolKey(m, 'analise_cor_aparente') &&
+        isOptBoolKey(m, 'analise_dureza_total') &&
+        isOptBoolKey(m, 'analise_ferro') &&
+        isOptBoolKey(m, 'analise_solidos_dissolvidos_totais') &&
+        isOptBoolKey(m, 'analise_turbidez') &&
+        isOptBoolKey(m, 'analise_ph');
+    }
+
+    // --- Validation Blueprints ---
+    function isValidCounter(data) {
+      return data.keys().hasAll(['count', 'ownerId', 'updated_at']) &&
+        data.keys().hasOnly(['count', 'ownerId', 'updated_at']) &&
+        data.count is int && data.count >= 1 &&
+        isValidId(data.ownerId) &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidEstabelecimento(data) {
+      return data.keys().hasAll(['nome', 'ownerId', 'created_at', 'updated_at']) &&
+        data.keys().hasOnly(['nome', 'cnpj_cpf', 'numero_sim', 'endereco', 'email_laudo', 'email_cobranca', 'ownerId', 'created_at', 'updated_at']) &&
+        data.nome is string && data.nome.size() >= 1 && data.nome.size() <= 200 &&
+        isOptionalString(data, 'cnpj_cpf', 30) &&
+        isOptionalString(data, 'numero_sim', 50) &&
+        isOptionalString(data, 'endereco', 300) &&
+        isOptionalString(data, 'email_laudo', 200) &&
+        isOptionalString(data, 'email_cobranca', 200) &&
+        isValidId(data.ownerId) &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidProduto(data) {
+      return data.keys().hasAll(['estabelecimento_id', 'numero_registro', 'nome', 'parametros', 'ownerId', 'created_at', 'updated_at']) &&
+        data.keys().hasOnly(['estabelecimento_id', 'numero_registro', 'nome', 'parametros', 'ownerId', 'created_at', 'updated_at']) &&
+        isValidId(data.estabelecimento_id) &&
+        data.numero_registro is string && data.numero_registro.size() >= 1 && data.numero_registro.size() <= 50 &&
+        data.nome is string && data.nome.size() >= 1 && data.nome.size() <= 200 &&
+        isValidProdutoParametros(data.parametros) &&
+        isValidId(data.ownerId) &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidParametrosPadrao(data) {
+      return data.keys().hasAll(['tipo_analise', 'parametros', 'ownerId', 'created_at', 'updated_at']) &&
+        data.keys().hasOnly(['tipo_analise', 'parametros', 'ownerId', 'created_at', 'updated_at']) &&
+        data.tipo_analise is string && data.tipo_analise == 'AGUA' &&
+        isValidAguaParametros(data.parametros) &&
+        isValidId(data.ownerId) &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidRequisicao(data) {
+      return data.keys().hasAll(['numero', 'tipo_analise', 'estabelecimento_id', 'estabelecimento_nome', 'status', 'parametros', 'ownerId', 'created_at', 'updated_at']) &&
+        data.keys().hasOnly([
+          'numero', 'tipo_analise', 'estabelecimento_id', 'estabelecimento_nome',
+          'estabelecimento_numero_sim', 'estabelecimento_cnpj_cpf', 'estabelecimento_endereco',
+          'produto_id', 'produto_nome', 'status', 'laudo_url', 'laudo_nome', 'has_laudo_arquivo',
+          'data_coleta', 'hora_coleta', 'mes_referencia', 'numero_lacre', 'observacoes',
+          'data_producao_lote', 'tipo_produto_temperatura', 'email_envio_laudo',
+          'data_validade', 'temp_produto', 'temp_ambiente', 'parametros',
+          'ownerId', 'created_at', 'updated_at'
+        ]) &&
+        data.numero is int && data.numero >= 1 &&
+        data.tipo_analise is string && data.tipo_analise in ['PRODUTO', 'AGUA'] &&
+        isValidId(data.estabelecimento_id) &&
+        data.estabelecimento_nome is string && data.estabelecimento_nome.size() >= 1 && data.estabelecimento_nome.size() <= 200 &&
+        isOptionalString(data, 'estabelecimento_numero_sim', 50) &&
+        isOptionalString(data, 'estabelecimento_cnpj_cpf', 30) &&
+        isOptionalString(data, 'estabelecimento_endereco', 300) &&
+        isOptionalString(data, 'produto_id', 128) &&
+        isOptionalString(data, 'produto_nome', 200) &&
+        data.status is string && data.status in ['Pendente', 'Conforme', 'Não Conforme'] &&
+        isOptionalString(data, 'laudo_url', 2000) &&
+        isOptionalString(data, 'laudo_nome', 255) &&
+        isOptionalBool(data, 'has_laudo_arquivo') &&
+        isOptionalString(data, 'data_coleta', 30) &&
+        isOptionalString(data, 'hora_coleta', 20) &&
+        isOptionalString(data, 'mes_referencia', 50) &&
+        isOptionalString(data, 'numero_lacre', 50) &&
+        isOptionalString(data, 'observacoes', 2000) &&
+        isOptionalString(data, 'data_producao_lote', 100) &&
+        isOptionalString(data, 'tipo_produto_temperatura', 50) &&
+        isOptionalString(data, 'email_envio_laudo', 200) &&
+        isOptionalString(data, 'data_validade', 30) &&
+        isOptionalString(data, 'temp_produto', 30) &&
+        isOptionalString(data, 'temp_ambiente', 30) &&
+        isValidRequisicaoParametros(data.parametros) &&
+        isValidId(data.ownerId) &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidLaudo(data) {
+      return data.keys().hasAll(['requisicao_id', 'nome', 'content_type', 'data_url', 'ownerId', 'created_at', 'updated_at']) &&
+        data.keys().hasOnly(['requisicao_id', 'nome', 'content_type', 'data_url', 'ownerId', 'created_at', 'updated_at']) &&
+        isValidId(data.requisicao_id) &&
+        data.nome is string && data.nome.size() >= 1 && data.nome.size() <= 255 &&
+        data.content_type is string && data.content_type.size() >= 1 && data.content_type.size() <= 100 &&
+        data.data_url is string && data.data_url.size() >= 1 && data.data_url.size() <= 900000 &&
+        isValidId(data.ownerId) &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    function isValidRnc(data) {
+      return data.keys().hasAll(['requisicao_id', 'numero', 'ownerId', 'created_at', 'updated_at']) &&
+        data.keys().hasOnly(['requisicao_id', 'numero', 'descricao_nao_conformidade', 'acoes_corretivas', 'ownerId', 'created_at', 'updated_at']) &&
+        isValidId(data.requisicao_id) &&
+        data.numero is int && data.numero >= 1 &&
+        isOptionalString(data, 'descricao_nao_conformidade', 10000) &&
+        isOptionalString(data, 'acoes_corretivas', 10000) &&
+        isValidId(data.ownerId) &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /admins/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (request.auth.uid == userId || isAdminEmail());
+      allow list, create, update, delete: if false;
+    }
+
+    match /users/{userId}/counters/{counterName} {
+      allow get: if isVerified() && isValidId(userId) && isValidId(counterName) && (request.auth.uid == userId || isAdmin());
+      allow list, delete: if false;
+      allow create: if isVerified() && isValidId(userId) && isValidId(counterName) &&
+        isValidCounter(incoming()) &&
+        request.auth.uid == userId &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().count == 1 &&
+        incoming().updated_at == request.time;
+      allow update: if isVerified() && isValidId(userId) && isValidId(counterName) &&
+        isValidCounter(incoming()) &&
+        (request.auth.uid == userId || isAdmin()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().count == existing().count + 1 &&
+        incoming().updated_at == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['count', 'updated_at']);
+    }
+
+    match /estabelecimentos/{estabelecimentoId} {
+      allow get: if isVerified() && isValidId(estabelecimentoId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdminEmail());
+      allow create: if isVerified() && isValidId(estabelecimentoId) &&
+        isValidEstabelecimento(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().created_at == request.time &&
+        incoming().updated_at == request.time;
+      allow update: if isVerified() && isValidId(estabelecimentoId) &&
+        isValidEstabelecimento(incoming()) &&
+        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().created_at == existing().created_at &&
+        incoming().updated_at == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'cnpj_cpf', 'numero_sim', 'endereco', 'email_laudo', 'email_cobranca', 'updated_at']);
+      allow delete: if isVerified() && isValidId(estabelecimentoId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /produtos/{produtoId} {
+      allow get: if isVerified() && isValidId(produtoId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdminEmail());
+      allow create: if isVerified() && isValidId(produtoId) &&
+        isValidProduto(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().created_at == request.time &&
+        incoming().updated_at == request.time &&
+        exists(/databases/$(database)/documents/estabelecimentos/$(incoming().estabelecimento_id)) &&
+        (get(/databases/$(database)/documents/estabelecimentos/$(incoming().estabelecimento_id)).data.ownerId == request.auth.uid || isAdmin());
+      allow update: if isVerified() && isValidId(produtoId) &&
+        isValidProduto(incoming()) &&
+        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().estabelecimento_id == existing().estabelecimento_id &&
+        incoming().created_at == existing().created_at &&
+        incoming().updated_at == request.time &&
+        (
+          incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'numero_registro', 'updated_at']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['parametros', 'updated_at']) ||
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'numero_registro', 'parametros', 'updated_at']))
+        );
+      allow delete: if isVerified() && isValidId(produtoId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /parametros_padrao/{paramId} {
+      allow get: if isVerified() && isValidId(paramId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdminEmail());
+      allow create: if isVerified() && isValidId(paramId) &&
+        isValidParametrosPadrao(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().created_at == request.time &&
+        incoming().updated_at == request.time;
+      allow update: if isVerified() && isValidId(paramId) &&
+        isValidParametrosPadrao(incoming()) &&
+        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().tipo_analise == existing().tipo_analise &&
+        incoming().created_at == existing().created_at &&
+        incoming().updated_at == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['parametros', 'updated_at']);
+      allow delete: if false;
+    }
+
+    match /requisicoes/{requisicaoId} {
+      allow get: if isVerified() && isValidId(requisicaoId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdminEmail());
+      allow create: if isVerified() && isValidId(requisicaoId) &&
+        isValidRequisicao(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().status == 'Pendente' &&
+        incoming().created_at == request.time &&
+        incoming().updated_at == request.time &&
+        exists(/databases/$(database)/documents/estabelecimentos/$(incoming().estabelecimento_id)) &&
+        (get(/databases/$(database)/documents/estabelecimentos/$(incoming().estabelecimento_id)).data.ownerId == request.auth.uid || isAdmin()) &&
+        (!('produto_id' in incoming()) || incoming().produto_id == null || incoming().produto_id == '' || (isValidId(incoming().produto_id) && exists(/databases/$(database)/documents/produtos/$(incoming().produto_id))));
+      allow update: if isVerified() && isValidId(requisicaoId) &&
+        isValidRequisicao(incoming()) &&
+        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().numero == existing().numero &&
+        incoming().tipo_analise == existing().tipo_analise &&
+        incoming().estabelecimento_id == existing().estabelecimento_id &&
+        incoming().created_at == existing().created_at &&
+        incoming().updated_at == request.time &&
+        (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'laudo_url', 'laudo_nome', 'has_laudo_arquivo', 'updated_at'])) ||
+          (existing().status == 'Pendente' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'laudo_url', 'laudo_nome', 'has_laudo_arquivo', 'updated_at'])) ||
+          (existing().status in ['Conforme', 'Não Conforme'] && incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly(['laudo_url', 'laudo_nome', 'has_laudo_arquivo', 'updated_at']))
+        );
+      allow delete: if isVerified() && isValidId(requisicaoId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /laudos/{requisicaoId} {
+      allow get: if isVerified() && isValidId(requisicaoId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdminEmail());
+      allow create: if isVerified() && isValidId(requisicaoId) &&
+        isValidLaudo(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().requisicao_id == requisicaoId &&
+        incoming().created_at == request.time &&
+        incoming().updated_at == request.time &&
+        exists(/databases/$(database)/documents/requisicoes/$(requisicaoId)) &&
+        (get(/databases/$(database)/documents/requisicoes/$(requisicaoId)).data.ownerId == request.auth.uid || isAdmin());
+      allow update: if isVerified() && isValidId(requisicaoId) &&
+        isValidLaudo(incoming()) &&
+        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().requisicao_id == existing().requisicao_id &&
+        incoming().created_at == existing().created_at &&
+        incoming().updated_at == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'content_type', 'data_url', 'updated_at']);
+      allow delete: if isVerified() && isValidId(requisicaoId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /rnc/{rncId} {
+      allow get: if isVerified() && isValidId(rncId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdminEmail());
+      allow create: if isVerified() && isValidId(rncId) &&
+        isValidRnc(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().created_at == request.time &&
+        incoming().updated_at == request.time &&
+        exists(/databases/$(database)/documents/requisicoes/$(incoming().requisicao_id)) &&
+        get(/databases/$(database)/documents/requisicoes/$(incoming().requisicao_id)).data.status == 'Não Conforme' &&
+        (get(/databases/$(database)/documents/requisicoes/$(incoming().requisicao_id)).data.ownerId == request.auth.uid || isAdmin());
+      allow update: if isVerified() && isValidId(rncId) &&
+        isValidRnc(incoming()) &&
+        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().requisicao_id == existing().requisicao_id &&
+        incoming().numero == existing().numero &&
+        incoming().created_at == existing().created_at &&
+        incoming().updated_at == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['descricao_nao_conformidade', 'acoes_corretivas', 'updated_at']);
+      allow delete: if isVerified() && isValidId(rncId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+  }
+}

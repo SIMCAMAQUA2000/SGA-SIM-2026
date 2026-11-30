@@ -1,0 +1,407 @@
+{
+  "entities": {
+    "Admin": {
+      "title": "Admin",
+      "description": "Administrador autorizado do sistema SGA-SIM.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "maxLength": 20
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 200
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["role", "email", "created_at"]
+    },
+    "Counter": {
+      "title": "Counter",
+      "description": "Contador sequencial por usuário para numeração de requisições e RNCs.",
+      "type": "object",
+      "properties": {
+        "count": {
+          "type": "integer"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["count", "ownerId", "updated_at"]
+    },
+    "Estabelecimento": {
+      "title": "Estabelecimento",
+      "description": "Estabelecimento registrado no Serviço de Inspeção Municipal (SIM).",
+      "type": "object",
+      "properties": {
+        "nome": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "cnpj_cpf": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "numero_sim": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "endereco": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "email_laudo": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "email_cobranca": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["nome", "ownerId", "created_at", "updated_at"]
+    },
+    "Produto": {
+      "title": "Produto",
+      "description": "Produto registrado de um estabelecimento com parâmetros padrão de análise.",
+      "type": "object",
+      "properties": {
+        "estabelecimento_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "numero_registro": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 50
+        },
+        "nome": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "parametros": {
+          "type": "object",
+          "description": "Mapa de parâmetros booleanos de análise microbiológica e físico-química."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["estabelecimento_id", "numero_registro", "nome", "parametros", "ownerId", "created_at", "updated_at"]
+    },
+    "ParametrosPadrao": {
+      "title": "ParametrosPadrao",
+      "description": "Parâmetros padrão configurados para análises de água.",
+      "type": "object",
+      "properties": {
+        "tipo_analise": {
+          "type": "string",
+          "enum": ["AGUA"],
+          "maxLength": 50
+        },
+        "parametros": {
+          "type": "object",
+          "description": "Mapa de parâmetros booleanos de análise de água."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["tipo_analise", "parametros", "ownerId", "created_at", "updated_at"]
+    },
+    "Requisicao": {
+      "title": "Requisicao",
+      "description": "Requisição para análise oficial de produto ou água.",
+      "type": "object",
+      "properties": {
+        "numero": {
+          "type": "integer"
+        },
+        "tipo_analise": {
+          "type": "string",
+          "enum": ["PRODUTO", "AGUA"],
+          "maxLength": 20
+        },
+        "estabelecimento_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "estabelecimento_nome": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "estabelecimento_numero_sim": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "estabelecimento_cnpj_cpf": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "estabelecimento_endereco": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "produto_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "produto_nome": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pendente", "Conforme", "Não Conforme"],
+          "maxLength": 30
+        },
+        "laudo_url": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "laudo_nome": {
+          "type": "string",
+          "maxLength": 255
+        },
+        "has_laudo_arquivo": {
+          "type": "boolean"
+        },
+        "data_coleta": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "hora_coleta": {
+          "type": "string",
+          "maxLength": 20
+        },
+        "mes_referencia": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "numero_lacre": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "observacoes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "data_producao_lote": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "tipo_produto_temperatura": {
+          "type": "string",
+          "maxLength": 50
+        },
+        "email_envio_laudo": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "data_validade": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "temp_produto": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "temp_ambiente": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "parametros": {
+          "type": "object",
+          "description": "Mapa de parâmetros solicitados para a análise."
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["numero", "tipo_analise", "estabelecimento_id", "estabelecimento_nome", "status", "parametros", "ownerId", "created_at", "updated_at"]
+    },
+    "LaudoArquivo": {
+      "title": "LaudoArquivo",
+      "description": "Arquivo de laudo anexado (PDF ou imagem) associado a uma requisição.",
+      "type": "object",
+      "properties": {
+        "requisicao_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nome": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "content_type": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "data_url": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 900000
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["requisicao_id", "nome", "content_type", "data_url", "ownerId", "created_at", "updated_at"]
+    },
+    "RNC": {
+      "title": "RNC",
+      "description": "Relatório de Não Conformidade vinculado a uma requisição.",
+      "type": "object",
+      "properties": {
+        "requisicao_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "numero": {
+          "type": "integer"
+        },
+        "descricao_nao_conformidade": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "acoes_corretivas": {
+          "type": "string",
+          "maxLength": 10000
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["requisicao_id", "numero", "ownerId", "created_at", "updated_at"]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Lista de administradores autorizados."
+    },
+    "/users/{userId}/counters/{counterName}": {
+      "schema": { "$ref": "#/entities/Counter" },
+      "description": "Contadores sequenciais por usuário para geração de números de requisição e RNC."
+    },
+    "/estabelecimentos/{estabelecimentoId}": {
+      "schema": { "$ref": "#/entities/Estabelecimento" },
+      "description": "Cadastro de estabelecimentos inspecionados pelo SIM."
+    },
+    "/produtos/{produtoId}": {
+      "schema": { "$ref": "#/entities/Produto" },
+      "description": "Produtos vinculados a estabelecimentos e seus parâmetros de análise."
+    },
+    "/parametros_padrao/{paramId}": {
+      "schema": { "$ref": "#/entities/ParametrosPadrao" },
+      "description": "Configuração padrão de parâmetros de análise de água."
+    },
+    "/requisicoes/{requisicaoId}": {
+      "schema": { "$ref": "#/entities/Requisicao" },
+      "description": "Requisições de análise oficial de produtos e água."
+    },
+    "/laudos/{requisicaoId}": {
+      "schema": { "$ref": "#/entities/LaudoArquivo" },
+      "description": "Arquivos de laudos anexados às requisições."
+    },
+    "/rnc/{rncId}": {
+      "schema": { "$ref": "#/entities/RNC" },
+      "description": "Relatórios de Não Conformidade (RNC)."
+    }
+  }
+}
