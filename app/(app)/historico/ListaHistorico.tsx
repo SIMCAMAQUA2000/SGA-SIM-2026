@@ -23,6 +23,7 @@ import {
   OperationType,
   sanitizeText,
 } from '@/lib/firebase';
+import { isSafeDriveUrl } from '@/lib/googleDrive';
 import { useAuth } from '@/components/FirebaseProvider';
 
 export type RequisicaoCompleta = {
@@ -34,6 +35,8 @@ export type RequisicaoCompleta = {
   laudo_url: string | null;
   laudo_nome?: string | null;
   has_laudo_arquivo?: boolean;
+  drive_req_folder_url?: string | null;
+  drive_analise_folder_url?: string | null;
   estabelecimento_nome: string;
   produto_nome: string | null;
   ownerId: string;
@@ -303,7 +306,7 @@ export default function ListaHistorico() {
                     </span>
                   </td>
                   <td className="py-3 px-4">
-                    <div className="flex space-x-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Link href={`/historico/${req.id}`} className="px-3 py-1 text-sm text-white bg-blue-500 rounded-md hover:bg-blue-600">
                         Ver
                       </Link>
@@ -314,6 +317,26 @@ export default function ListaHistorico() {
                         >
                           Laudo
                         </button>
+                      )}
+                      {isSafeDriveUrl(req.drive_req_folder_url) && (
+                        <a
+                          href={req.drive_req_folder_url!}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2 py-1 text-xs font-medium bg-blue-50 text-blue-700 border border-blue-200 rounded hover:bg-blue-100"
+                        >
+                          Drive Req.
+                        </a>
+                      )}
+                      {isSafeDriveUrl(req.drive_analise_folder_url) && (
+                        <a
+                          href={req.drive_analise_folder_url!}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2 py-1 text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200 rounded hover:bg-emerald-100"
+                        >
+                          Drive Análise
+                        </a>
                       )}
                       {(isAdmin || (permissions.criar_requisicoes && req.ownerId === user?.uid)) && (
                         <button

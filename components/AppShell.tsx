@@ -116,6 +116,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
                 <Link href="/agenda" className={navLinkClass('/agenda')}>
                   Agenda
                 </Link>
+                <Link href="/drive" className={navLinkClass('/drive')}>
+                  Google Drive
+                </Link>
                 {(isAdmin || permissions.gerenciar_cadastros) && (
                   <Link href="/estabelecimentos/gerenciar" className={navLinkClass('/estabelecimentos')}>
                     Cadastros

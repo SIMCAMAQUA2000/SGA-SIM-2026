@@ -12,6 +12,14 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidOptionalDriveId(val) {
+      return val == null || isValidId(val);
+    }
+
+    function isValidOptionalDriveUrl(val) {
+      return val == null || (val is string && val.size() <= 500 && val.matches('^https://drive\\.google\\.com/.*$'));
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -240,6 +248,16 @@ service cloud.firestore {
         data.created_at is timestamp;
     }
 
+    function isValidConfiguracaoDrive(data) {
+      return data.keys().hasAll(['root_folder_id', 'updated_at']) &&
+        data.keys().hasOnly(['root_folder_id', 'root_folder_url', 'root_folder_name', 'updated_by', 'updated_at']) &&
+        isValidId(data.root_folder_id) &&
+        (!('root_folder_url' in data) || isValidOptionalDriveUrl(data.root_folder_url)) &&
+        (!('root_folder_name' in data) || data.root_folder_name == null || (data.root_folder_name is string && data.root_folder_name.size() <= 200)) &&
+        (!('updated_by' in data) || data.updated_by == null || (data.updated_by is string && data.updated_by.size() <= 200)) &&
+        data.updated_at is timestamp;
+    }
+
     function isValidCounter(data) {
       return data.keys().hasAll(['count', 'ownerId', 'updated_at']) &&
         data.keys().hasOnly(['count', 'ownerId', 'updated_at']) &&
@@ -250,13 +268,25 @@ service cloud.firestore {
 
     function isValidEstabelecimento(data) {
       return data.keys().hasAll(['nome', 'ownerId', 'created_at', 'updated_at']) &&
-        data.keys().hasOnly(['nome', 'cnpj_cpf', 'numero_sim', 'endereco', 'email_laudo', 'email_cobranca', 'ownerId', 'created_at', 'updated_at']) &&
+        data.keys().hasOnly([
+          'nome', 'cnpj_cpf', 'numero_sim', 'endereco', 'email_laudo', 'email_cobranca',
+          'drive_folder_id', 'drive_folder_url',
+          'drive_req_folder_id', 'drive_req_folder_url',
+          'drive_analises_folder_id', 'drive_analises_folder_url',
+          'ownerId', 'created_at', 'updated_at'
+        ]) &&
         data.nome is string && data.nome.size() >= 1 && data.nome.size() <= 200 &&
         (!('cnpj_cpf' in data) || data.cnpj_cpf == null || (data.cnpj_cpf is string && data.cnpj_cpf.size() <= 30)) &&
         (!('numero_sim' in data) || data.numero_sim == null || (data.numero_sim is string && data.numero_sim.size() <= 50)) &&
         (!('endereco' in data) || data.endereco == null || (data.endereco is string && data.endereco.size() <= 300)) &&
         (!('email_laudo' in data) || data.email_laudo == null || (data.email_laudo is string && data.email_laudo.size() <= 200)) &&
         (!('email_cobranca' in data) || data.email_cobranca == null || (data.email_cobranca is string && data.email_cobranca.size() <= 200)) &&
+        (!('drive_folder_id' in data) || isValidOptionalDriveId(data.drive_folder_id)) &&
+        (!('drive_folder_url' in data) || isValidOptionalDriveUrl(data.drive_folder_url)) &&
+        (!('drive_req_folder_id' in data) || isValidOptionalDriveId(data.drive_req_folder_id)) &&
+        (!('drive_req_folder_url' in data) || isValidOptionalDriveUrl(data.drive_req_folder_url)) &&
+        (!('drive_analises_folder_id' in data) || isValidOptionalDriveId(data.drive_analises_folder_id)) &&
+        (!('drive_analises_folder_url' in data) || isValidOptionalDriveUrl(data.drive_analises_folder_url)) &&
         isValidId(data.ownerId) &&
         data.created_at is timestamp &&
         data.updated_at is timestamp;
@@ -292,8 +322,10 @@ service cloud.firestore {
           'produto_id', 'produto_nome', 'status', 'laudo_url', 'laudo_nome', 'has_laudo_arquivo',
           'data_coleta', 'hora_coleta', 'mes_referencia', 'numero_lacre', 'observacoes',
           'data_producao_lote', 'tipo_produto_temperatura', 'email_envio_laudo',
-          'data_validade', 'temp_produto', 'temp_ambiente', 'parametros',
-          'ownerId', 'created_at', 'updated_at'
+          'data_validade', 'temp_produto', 'temp_ambiente',
+          'drive_req_folder_id', 'drive_req_folder_url',
+          'drive_analise_folder_id', 'drive_analise_folder_url',
+          'parametros', 'ownerId', 'created_at', 'updated_at'
         ]) &&
         data.numero is int && data.numero >= 1 &&
         data.tipo_analise is string && data.tipo_analise in ['PRODUTO', 'AGUA'] &&
@@ -319,6 +351,10 @@ service cloud.firestore {
         (!('data_validade' in data) || data.data_validade == null || (data.data_validade is string && data.data_validade.size() <= 30)) &&
         (!('temp_produto' in data) || data.temp_produto == null || (data.temp_produto is string && data.temp_produto.size() <= 30)) &&
         (!('temp_ambiente' in data) || data.temp_ambiente == null || (data.temp_ambiente is string && data.temp_ambiente.size() <= 30)) &&
+        (!('drive_req_folder_id' in data) || isValidOptionalDriveId(data.drive_req_folder_id)) &&
+        (!('drive_req_folder_url' in data) || isValidOptionalDriveUrl(data.drive_req_folder_url)) &&
+        (!('drive_analise_folder_id' in data) || isValidOptionalDriveId(data.drive_analise_folder_id)) &&
+        (!('drive_analise_folder_url' in data) || isValidOptionalDriveUrl(data.drive_analise_folder_url)) &&
         isValidRequisicaoParametros(data.parametros) &&
         isValidId(data.ownerId) &&
         data.created_at is timestamp &&
@@ -369,6 +405,16 @@ service cloud.firestore {
         incoming().ator_uid == request.auth.uid &&
         incoming().created_at == request.time;
       allow update, delete: if false;
+    }
+
+    match /configuracoes/{configId} {
+      allow get: if isVerified() && isValidId(configId) && isActiveMember();
+      allow list: if false;
+      allow create, update: if isVerified() && isValidId(configId) &&
+        isAdmin() &&
+        isValidConfiguracaoDrive(incoming()) &&
+        incoming().updated_at == request.time;
+      allow delete: if false;
     }
 
     match /users/{userId} {
@@ -446,12 +492,31 @@ service cloud.firestore {
         incoming().updated_at == request.time;
       allow update: if isVerified() && isValidId(estabelecimentoId) &&
         isValidEstabelecimento(incoming()) &&
-        hasPerm('gerenciar_cadastros') &&
         (isAdmin() || canGlobalRead() || existing().ownerId == request.auth.uid) &&
         incoming().ownerId == existing().ownerId &&
         incoming().created_at == existing().created_at &&
         incoming().updated_at == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'cnpj_cpf', 'numero_sim', 'endereco', 'email_laudo', 'email_cobranca', 'updated_at']);
+        (
+          (
+            hasPerm('gerenciar_cadastros') &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'nome', 'cnpj_cpf', 'numero_sim', 'endereco', 'email_laudo', 'email_cobranca',
+              'drive_folder_id', 'drive_folder_url',
+              'drive_req_folder_id', 'drive_req_folder_url',
+              'drive_analises_folder_id', 'drive_analises_folder_url',
+              'updated_at'
+            ])
+          ) ||
+          (
+            (hasPerm('criar_requisicoes') || hasPerm('editar_laudos_status')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'drive_folder_id', 'drive_folder_url',
+              'drive_req_folder_id', 'drive_req_folder_url',
+              'drive_analises_folder_id', 'drive_analises_folder_url',
+              'updated_at'
+            ])
+          )
+        );
       allow delete: if isVerified() && isValidId(estabelecimentoId) && (isAdmin() || (hasPerm('gerenciar_cadastros') && (canGlobalRead() || existing().ownerId == request.auth.uid)));
     }
 
@@ -515,7 +580,6 @@ service cloud.firestore {
         hasValidOptionalProduto(incoming());
       allow update: if isVerified() && isValidId(requisicaoId) &&
         isValidRequisicao(incoming()) &&
-        hasPerm('editar_laudos_status') &&
         (isAdmin() || canGlobalRead() || existing().ownerId == request.auth.uid) &&
         incoming().ownerId == existing().ownerId &&
         incoming().numero == existing().numero &&
@@ -524,9 +588,22 @@ service cloud.firestore {
         incoming().created_at == existing().created_at &&
         incoming().updated_at == request.time &&
         (
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'laudo_url', 'laudo_nome', 'has_laudo_arquivo', 'updated_at'])) ||
-          (existing().status == 'Pendente' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'laudo_url', 'laudo_nome', 'has_laudo_arquivo', 'updated_at'])) ||
-          (existing().status in ['Conforme', 'Não Conforme'] && incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly(['laudo_url', 'laudo_nome', 'has_laudo_arquivo', 'updated_at']))
+          (
+            hasPerm('editar_laudos_status') &&
+            (
+              (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'laudo_url', 'laudo_nome', 'has_laudo_arquivo', 'updated_at'])) ||
+              (existing().status == 'Pendente' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'laudo_url', 'laudo_nome', 'has_laudo_arquivo', 'updated_at'])) ||
+              (existing().status in ['Conforme', 'Não Conforme'] && incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly(['laudo_url', 'laudo_nome', 'has_laudo_arquivo', 'updated_at']))
+            )
+          ) ||
+          (
+            (hasPerm('criar_requisicoes') || hasPerm('editar_laudos_status')) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'drive_req_folder_id', 'drive_req_folder_url',
+              'drive_analise_folder_id', 'drive_analise_folder_url',
+              'updated_at'
+            ])
+          )
         );
       allow delete: if isVerified() && isValidId(requisicaoId) && (isAdmin() || (hasPerm('criar_requisicoes') && existing().ownerId == request.auth.uid));
     }

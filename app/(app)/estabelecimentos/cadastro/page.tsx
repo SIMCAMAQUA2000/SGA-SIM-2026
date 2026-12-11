@@ -3,19 +3,26 @@
 'use client';
 
 import { useState } from 'react';
-import { addDoc, collection, serverTimestamp } from 'firebase/firestore';
+import { addDoc, collection, doc, getDoc, serverTimestamp, updateDoc } from 'firebase/firestore';
 import {
   db,
+  getFriendlyFirestoreErrorMessage,
   handleFirestoreError,
   OperationType,
   sanitizeRequiredText,
   sanitizeText,
 } from '@/lib/firebase';
+import {
+  buildDriveFolderUrl,
+  DEFAULT_DRIVE_ROOT_FOLDER_ID,
+  ensureEstablishmentDriveStructure,
+  extractDriveFolderId,
+} from '@/lib/googleDrive';
 import Link from 'next/link';
 import { useAuth } from '@/components/FirebaseProvider';
 
 export default function CadastroEstabelecimentoPage() {
-  const { user, isAdmin, permissions } = useAuth();
+  const { user, isAdmin, permissions, driveAccessToken } = useAuth();
   const canManage = isAdmin || permissions.gerenciar_cadastros;
   const [nome, setNome] = useState('');
   const [cnpjCpf, setCnpjCpf] = useState('');
@@ -23,6 +30,8 @@ export default function CadastroEstabelecimentoPage() {
   const [endereco, setEndereco] = useState('');
   const [emailLaudo, setEmailLaudo] = useState('');
   const [emailCobranca, setEmailCobranca] = useState('');
+  const [driveFolderInput, setDriveFolderInput] = useState('');
+  const [autoCreateDriveFolders, setAutoCreateDriveFolders] = useState(true);
 
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
@@ -50,34 +59,92 @@ export default function CadastroEstabelecimentoPage() {
     event.preventDefault();
     if (!user) return;
 
+    const trimmedDriveInput = driveFolderInput.trim();
+    let parsedDriveId: string | null = null;
+    let parsedDriveUrl: string | null = null;
+
+    if (trimmedDriveInput) {
+      parsedDriveId = extractDriveFolderId(trimmedDriveInput);
+      if (!parsedDriveId) {
+        setMessage('Link ou ID da pasta do Google Drive inválido.');
+        return;
+      }
+      parsedDriveUrl = buildDriveFolderUrl(parsedDriveId);
+    }
+
     setLoading(true);
     setMessage('');
 
     try {
-      await addDoc(collection(db, 'estabelecimentos'), {
-        nome: sanitizeRequiredText(nome, 200),
+      const safeNome = sanitizeRequiredText(nome, 200);
+      const safeNumeroSim = sanitizeText(numeroSim, 50);
+
+      const newRef = await addDoc(collection(db, 'estabelecimentos'), {
+        nome: safeNome,
         cnpj_cpf: sanitizeText(cnpjCpf, 30),
-        numero_sim: sanitizeText(numeroSim, 50),
+        numero_sim: safeNumeroSim,
         endereco: sanitizeText(endereco, 300),
         email_laudo: sanitizeText(emailLaudo, 200),
         email_cobranca: sanitizeText(emailCobranca, 200),
+        drive_folder_id: parsedDriveId,
+        drive_folder_url: parsedDriveUrl,
         ownerId: user.uid,
         created_at: serverTimestamp(),
         updated_at: serverTimestamp(),
       });
 
-      setMessage('Estabelecimento cadastrado com sucesso!');
+      let driveNote = '';
+      if (autoCreateDriveFolders && driveAccessToken) {
+        try {
+          let rootFolderId = DEFAULT_DRIVE_ROOT_FOLDER_ID;
+          const cfgSnap = await getDoc(doc(db, 'configuracoes', 'drive')).catch(() => null);
+          const cfgId = cfgSnap?.exists()
+            ? (cfgSnap.data()?.root_folder_id as string | undefined)
+            : undefined;
+          if (cfgId && extractDriveFolderId(cfgId)) {
+            rootFolderId = cfgId;
+          }
+
+          const driveRes = await ensureEstablishmentDriveStructure(
+            driveAccessToken,
+            {
+              id: newRef.id,
+              nome: safeNome,
+              numero_sim: safeNumeroSim,
+              drive_folder_id: parsedDriveId,
+              drive_folder_url: parsedDriveUrl,
+            },
+            rootFolderId
+          );
+
+          await updateDoc(doc(db, 'estabelecimentos', newRef.id), {
+            drive_folder_id: driveRes.drive_folder_id,
+            drive_folder_url: driveRes.drive_folder_url,
+            drive_req_folder_id: driveRes.drive_req_folder_id,
+            drive_req_folder_url: driveRes.drive_req_folder_url,
+            drive_analises_folder_id: driveRes.drive_analises_folder_id,
+            drive_analises_folder_url: driveRes.drive_analises_folder_url,
+            updated_at: serverTimestamp(),
+          });
+          driveNote = ' Pastas Requerimentos e Análises criadas no Google Drive!';
+        } catch {
+          driveNote = ' (Cadastre as pastas do Drive na página Google Drive quando conectar sua conta.)';
+        }
+      }
+
+      setMessage(`Estabelecimento cadastrado com sucesso!${driveNote}`);
       setNome('');
       setCnpjCpf('');
       setNumeroSim('');
       setEndereco('');
       setEmailLaudo('');
       setEmailCobranca('');
+      setDriveFolderInput('');
     } catch (error: unknown) {
       try {
         handleFirestoreError(error, OperationType.CREATE, 'estabelecimentos');
       } catch (wrapped) {
-        setMessage(`Erro ao cadastrar: ${wrapped instanceof Error ? wrapped.message : String(wrapped)}`);
+        setMessage(`Erro ao cadastrar: ${getFriendlyFirestoreErrorMessage(wrapped)}`);
       }
     } finally {
       setLoading(false);
@@ -85,7 +152,7 @@ export default function CadastroEstabelecimentoPage() {
   };
 
   return (
-    <div className="flex justify-center items-center min-h-screen bg-gray-100">
+    <div className="flex justify-center items-center min-h-screen bg-gray-100 py-8">
       <div className="w-full max-w-2xl p-8 space-y-6 bg-white rounded-lg shadow-md">
         <h1 className="text-2xl font-bold text-center text-gray-800">
           Cadastrar Novo Estabelecimento
@@ -99,6 +166,30 @@ export default function CadastroEstabelecimentoPage() {
           <div><label htmlFor="municipio" className="block text-sm font-medium text-gray-700">Município</label><input id="municipio" type="text" value="CAMAQUÃ-RS" disabled className="w-full px-3 py-2 mt-1 bg-gray-100 border border-gray-300 rounded-md shadow-sm text-gray-800" /></div>
           <div><label htmlFor="emailLaudo" className="block text-sm font-medium text-gray-700">Email para Laudo</label><input id="emailLaudo" type="email" maxLength={200} value={emailLaudo} onChange={(e) => setEmailLaudo(e.target.value)} className="w-full px-3 py-2 mt-1 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 text-gray-800" /></div>
           <div><label htmlFor="emailCobranca" className="block text-sm font-medium text-gray-700">Email para Cobrança (Opcional)</label><input id="emailCobranca" type="email" maxLength={200} value={emailCobranca} onChange={(e) => setEmailCobranca(e.target.value)} className="w-full px-3 py-2 mt-1 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 text-gray-800" /></div>
+
+          <div className="pt-2 border-t border-gray-200 space-y-2">
+            <label htmlFor="driveFolderInput" className="block text-sm font-medium text-gray-700">
+              Link da Pasta Principal no Google Drive (Opcional)
+            </label>
+            <input
+              id="driveFolderInput"
+              type="text"
+              maxLength={500}
+              placeholder="https://drive.google.com/drive/folders/..."
+              value={driveFolderInput}
+              onChange={(e) => setDriveFolderInput(e.target.value)}
+              className="w-full px-3 py-2 mt-1 border border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500 text-gray-800"
+            />
+            <label className="flex items-center gap-2 text-xs text-gray-600">
+              <input
+                type="checkbox"
+                checked={autoCreateDriveFolders}
+                onChange={(e) => setAutoCreateDriveFolders(e.target.checked)}
+                className="rounded text-blue-600"
+              />
+              Criar automaticamente as subpastas <strong>Requerimentos</strong> e <strong>Análises</strong> no Drive (quando conectado)
+            </label>
+          </div>
 
           <div className="flex justify-end pt-4">
             <button type="submit" className="w-full px-4 py-2 font-bold text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:bg-gray-400" disabled={loading}>

@@ -16,6 +16,12 @@ export type EstabelecimentoCompleto = {
   numero_sim?: string | null;
   endereco: string | null;
   email_laudo: string | null;
+  drive_folder_id?: string | null;
+  drive_folder_url?: string | null;
+  drive_req_folder_id?: string | null;
+  drive_req_folder_url?: string | null;
+  drive_analises_folder_id?: string | null;
+  drive_analises_folder_url?: string | null;
 };
 
 export default function NovaRequisicaoPage() {

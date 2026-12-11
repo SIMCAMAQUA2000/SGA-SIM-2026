@@ -1,10 +1,12 @@
 'use client';
 
-import React, { Component, createContext, useContext, useEffect, useMemo, useState } from 'react';
+import React, { Component, createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import {
   createUserWithEmailAndPassword,
   GoogleAuthProvider,
+  linkWithPopup,
   onAuthStateChanged,
+  reauthenticateWithPopup,
   reload,
   sendEmailVerification,
   sendPasswordResetEmail,
@@ -27,6 +29,11 @@ import {
   type UserPermissions,
   type UserProfile,
 } from '@/lib/firebase';
+import { DRIVE_SCOPES } from '@/lib/googleDrive';
+
+// In-memory only cache for Google Drive OAuth access token (never localStorage/sessionStorage)
+let cachedDriveAccessToken: string | null = null;
+let lastDriveTokenUid: string | null = null;
 
 interface AuthContextValue {
   user: User | null;
@@ -38,6 +45,10 @@ interface AuthContextValue {
   isPendingApproval: boolean;
   isBlocked: boolean;
   permissions: UserPermissions;
+  driveAccessToken: string | null;
+  isDriveConnected: boolean;
+  connectGoogleDrive: () => Promise<string>;
+  clearDriveToken: () => void;
   signInWithGoogle: () => Promise<void>;
   signInWithEmail: (email: string, password: string) => Promise<void>;
   registerWithEmail: (name: string, email: string, password: string) => Promise<void>;
@@ -57,6 +68,10 @@ const AuthContext = createContext<AuthContextValue>({
   isPendingApproval: false,
   isBlocked: false,
   permissions: EMPTY_PERMISSIONS,
+  driveAccessToken: null,
+  isDriveConnected: false,
+  connectGoogleDrive: async () => '',
+  clearDriveToken: () => {},
   signInWithGoogle: async () => {},
   signInWithEmail: async () => {},
   registerWithEmail: async () => {},
@@ -118,6 +133,26 @@ class FirebaseErrorBoundary extends Component<
   }
 }
 
+function buildGoogleDriveProvider(options?: { loginHint?: string | null; forceConsent?: boolean }) {
+  const provider = new GoogleAuthProvider();
+  for (const scope of DRIVE_SCOPES) {
+    provider.addScope(scope);
+  }
+  const params: Record<string, string> = {
+    include_granted_scopes: 'true',
+  };
+  if (options?.forceConsent) {
+    params.prompt = 'consent';
+  } else {
+    params.prompt = 'select_account';
+  }
+  if (options?.loginHint) {
+    params.login_hint = options.loginHint;
+  }
+  provider.setCustomParameters(params);
+  return provider;
+}
+
 export default function FirebaseProvider({
   children,
 }: {
@@ -128,6 +163,13 @@ export default function FirebaseProvider({
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState(true);
   const [emailVerifiedTick, setEmailVerifiedTick] = useState(0);
+  const [driveAccessToken, setDriveAccessToken] = useState<string | null>(() => cachedDriveAccessToken);
+
+  const clearDriveToken = useCallback(() => {
+    cachedDriveAccessToken = null;
+    lastDriveTokenUid = null;
+    setDriveAccessToken(null);
+  }, []);
 
   useEffect(() => {
     testConnection();
@@ -135,13 +177,23 @@ export default function FirebaseProvider({
       setUser(currentUser);
       setIsAuthReady(true);
       if (!currentUser) {
-        setUserProfile(null);
-        setProfileLoading(false);
-      } else if (currentUser.emailVerified === false) {
+        cachedDriveAccessToken = null;
+        lastDriveTokenUid = null;
+        setDriveAccessToken(null);
         setUserProfile(null);
         setProfileLoading(false);
       } else {
-        setProfileLoading(true);
+        if (lastDriveTokenUid && lastDriveTokenUid !== currentUser.uid) {
+          cachedDriveAccessToken = null;
+          lastDriveTokenUid = null;
+          setDriveAccessToken(null);
+        }
+        if (currentUser.emailVerified === false) {
+          setUserProfile(null);
+          setProfileLoading(false);
+        } else {
+          setProfileLoading(true);
+        }
       }
     });
     return () => unsubscribe();
@@ -191,10 +243,51 @@ export default function FirebaseProvider({
   }, [isAuthReady, currentUid, currentVerified, emailVerifiedTick]);
 
   const signInWithGoogle = async () => {
-    const provider = new GoogleAuthProvider();
-    provider.setCustomParameters({ prompt: 'select_account' });
-    await signInWithPopup(auth, provider);
+    const provider = buildGoogleDriveProvider({ forceConsent: false });
+    const result = await signInWithPopup(auth, provider);
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (credential?.accessToken) {
+      cachedDriveAccessToken = credential.accessToken;
+      lastDriveTokenUid = result.user.uid;
+      setDriveAccessToken(credential.accessToken);
+    }
   };
+
+  const connectGoogleDrive = useCallback(async (): Promise<string> => {
+    const current = auth.currentUser;
+    if (!current) {
+      const provider = buildGoogleDriveProvider({ forceConsent: true });
+      const result = await signInWithPopup(auth, provider);
+      const credential = GoogleAuthProvider.credentialFromResult(result);
+      if (!credential?.accessToken) {
+        throw new Error('Não foi possível obter autorização do Google Drive.');
+      }
+      cachedDriveAccessToken = credential.accessToken;
+      lastDriveTokenUid = result.user.uid;
+      setDriveAccessToken(credential.accessToken);
+      return credential.accessToken;
+    }
+
+    const hasGoogleLinked = current.providerData.some((p) => p.providerId === 'google.com');
+    const provider = buildGoogleDriveProvider({
+      loginHint: hasGoogleLinked ? current.email : null,
+      forceConsent: true,
+    });
+
+    const result = hasGoogleLinked
+      ? await reauthenticateWithPopup(current, provider)
+      : await linkWithPopup(current, provider);
+
+    const credential = GoogleAuthProvider.credentialFromResult(result);
+    if (!credential?.accessToken) {
+      throw new Error('Acesso ao Google Drive não autorizado. Tente novamente e conceda permissão.');
+    }
+
+    cachedDriveAccessToken = credential.accessToken;
+    lastDriveTokenUid = result.user.uid;
+    setDriveAccessToken(credential.accessToken);
+    return credential.accessToken;
+  }, []);
 
   const signInWithEmail = async (email: string, password: string) => {
     await signInWithEmailAndPassword(auth, email.trim(), password);
@@ -233,6 +326,7 @@ export default function FirebaseProvider({
   };
 
   const logout = async () => {
+    clearDriveToken();
     await signOut(auth);
   };
 
@@ -269,6 +363,10 @@ export default function FirebaseProvider({
           isPendingApproval: derived.isPendingApproval,
           isBlocked: derived.isBlocked,
           permissions: derived.permissions,
+          driveAccessToken,
+          isDriveConnected: Boolean(driveAccessToken),
+          connectGoogleDrive,
+          clearDriveToken,
           signInWithGoogle,
           signInWithEmail,
           registerWithEmail,

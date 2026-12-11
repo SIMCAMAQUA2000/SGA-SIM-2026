@@ -281,7 +281,9 @@ export interface RequisicaoPdfInput {
   medicoesFisico: string[];
 }
 
-export async function generateRequisicaoPdf(data: RequisicaoPdfInput): Promise<void> {
+export async function generateRequisicaoPdfBlob(
+  data: RequisicaoPdfInput
+): Promise<{ blob: Blob; filename: string }> {
   const [leftLogo, rightLogo] = await Promise.all([
     loadImageAsDataUrl(BRASAO_CAMAQUA_URL),
     loadImageAsDataUrl(BRASAO_SIM_URL),
@@ -502,7 +504,19 @@ export async function generateRequisicaoPdf(data: RequisicaoPdfInput): Promise<v
   doc.text('MÉDICO VETERINÁRIO OFICIAL', margin + halfW + halfW / 2, y + 20.5, { align: 'center' });
 
   drawFooter(doc, margin, contentWidth, 'SECRETARIA MUNICIPAL DE DESENVOLVIMENTO RURAL');
-  doc.save(`Requisicao_${sanitizeFilenamePart(data.numero)}.pdf`);
+  const filename = `Requisicao_${sanitizeFilenamePart(data.numero)}.pdf`;
+  const blob = doc.output('blob');
+  return { blob, filename };
+}
+
+export async function generateRequisicaoPdf(data: RequisicaoPdfInput): Promise<void> {
+  const { blob, filename } = await generateRequisicaoPdfBlob(data);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export interface RncPdfInput {
@@ -518,7 +532,9 @@ export interface RncPdfInput {
   acoes: string;
 }
 
-export async function generateRncPdf(data: RncPdfInput): Promise<void> {
+export async function generateRncPdfBlob(
+  data: RncPdfInput
+): Promise<{ blob: Blob; filename: string }> {
   const [leftLogo, rightLogo] = await Promise.all([
     loadImageAsDataUrl(BRASAO_CAMAQUA_URL),
     loadImageAsDataUrl(BRASAO_SIM_URL),
@@ -633,7 +649,19 @@ export async function generateRncPdf(data: RncPdfInput): Promise<void> {
   doc.text('Data: ____/____/______', margin + halfW + halfW / 2, y + 24.5, { align: 'center' });
 
   drawFooter(doc, margin, contentWidth, 'SECRETARIA MUNICIPAL DE AGRICULTURA E ABASTECIMENTO');
-  doc.save(
-    `RNC_${sanitizeFilenamePart(data.rncNumero)}_Req_${sanitizeFilenamePart(data.reqNumero)}.pdf`
-  );
+  const filename = `RNC_${sanitizeFilenamePart(data.rncNumero)}_Req_${sanitizeFilenamePart(
+    data.reqNumero
+  )}.pdf`;
+  const blob = doc.output('blob');
+  return { blob, filename };
+}
+
+export async function generateRncPdf(data: RncPdfInput): Promise<void> {
+  const { blob, filename } = await generateRncPdfBlob(data);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

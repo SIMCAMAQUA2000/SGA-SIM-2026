@@ -196,6 +196,30 @@
           "type": "string",
           "maxLength": 200
         },
+        "drive_folder_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "drive_folder_url": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "drive_req_folder_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "drive_req_folder_url": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "drive_analises_folder_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "drive_analises_folder_url": {
+          "type": "string",
+          "maxLength": 500
+        },
         "ownerId": {
           "type": "string",
           "minLength": 1,
@@ -389,6 +413,22 @@
           "type": "string",
           "maxLength": 30
         },
+        "drive_req_folder_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "drive_req_folder_url": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "drive_analise_folder_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "drive_analise_folder_url": {
+          "type": "string",
+          "maxLength": 500
+        },
         "parametros": {
           "type": "object",
           "description": "Mapa de parâmetros solicitados para a análise."
@@ -491,6 +531,36 @@
         }
       },
       "required": ["requisicao_id", "numero", "ownerId", "created_at", "updated_at"]
+    },
+    "ConfiguracaoDrive": {
+      "title": "ConfiguracaoDrive",
+      "description": "Configuração da pasta raiz do Google Drive para organização de requerimentos e análises.",
+      "type": "object",
+      "properties": {
+        "root_folder_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "root_folder_url": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "root_folder_name": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "updated_by": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["root_folder_id", "updated_at"]
     }
   },
   "firestore": {
@@ -505,6 +575,10 @@
     "/auditoria_seguranca/{logId}": {
       "schema": { "$ref": "#/entities/AuditoriaSeguranca" },
       "description": "Trilha de auditoria imutável de alterações de segurança e permissões."
+    },
+    "/configuracoes/{configId}": {
+      "schema": { "$ref": "#/entities/ConfiguracaoDrive" },
+      "description": "Configurações globais do sistema (como pasta raiz do Google Drive)."
     },
     "/users/{userId}/counters/{counterName}": {
       "schema": { "$ref": "#/entities/Counter" },

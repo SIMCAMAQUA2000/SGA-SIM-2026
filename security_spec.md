@@ -15,8 +15,8 @@
    - An `rnc` cannot be created without an existing `/requisicoes/{requisicao_id}` whose `status == 'Não Conforme'`.
 5. **PII Isolation & Query Enforcement**: `users`, `estabelecimentos`, `requisicoes`, `laudos`, and `rnc` restrict `get` and `list` to `isAdmin()`, approved global readers (`canGlobalRead()`), or the record owner (`existing().ownerId == request.auth.uid`). `users` list is restricted to `isAdmin()` or self (`existing().uid == request.auth.uid`).
 6. **Immutable Security Audit Log**: `/auditoria_seguranca/{logId}` is readable and appendable ONLY by verified admins (`isAdmin()`), with `ator_uid == request.auth.uid` and `created_at == request.time`, and `update`/`delete` are unconditionally denied (`false`).
-7. **Terminal State Locking**: Once a `requisicao` reaches `'Conforme'` or `'Não Conforme'`, non-admin users cannot alter `status` (only `isAdmin()` may override terminal status).
-8. **Temporal Integrity & Path Hardening**: Every document ID path variable must satisfy `isValidId(id)` (`^[a-zA-Z0-9_\-]+$`, max 128 chars), every string/map field has strict `.size()` bounds, and `created_at`/`updated_at` enforce `request.time`.
+7. **Terminal State Locking**: Once a `requisicao` reaches `'Conforme'` or `'Não Conforme'`, non-admin users cannot alter `status` (only `isAdmin()` may override terminal status), though authorized staff may still attach Drive folder links (`drive_req_folder_*`, `drive_analise_folder_*`).
+8. **Temporal Integrity & Path Hardening**: Every document ID path variable must satisfy `isValidId(id)` (`^[a-zA-Z0-9_\-]+$`, max 128 chars), every string/map field has strict `.size()` bounds, Drive folder IDs validate `isValidId()` and Drive URLs are restricted to HTTPS `https://drive.google.com/` strings <= 500 chars, `/configuracoes/{configId}` is writable only by `isAdmin()`, and `created_at`/`updated_at` enforce `request.time`.
 
 ## 2. The "Dirty Dozen" Payloads (Expected: PERMISSION_DENIED)
 

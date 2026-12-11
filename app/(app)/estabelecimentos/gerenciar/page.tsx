@@ -17,6 +17,12 @@ export type Estabelecimento = {
   endereco: string | null;
   email_laudo: string | null;
   email_cobranca: string | null;
+  drive_folder_id?: string | null;
+  drive_folder_url?: string | null;
+  drive_req_folder_id?: string | null;
+  drive_req_folder_url?: string | null;
+  drive_analises_folder_id?: string | null;
+  drive_analises_folder_url?: string | null;
   ownerId?: string;
 };
 

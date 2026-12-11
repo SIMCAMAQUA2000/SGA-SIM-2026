@@ -12,11 +12,13 @@ import {
   limit,
   query,
   serverTimestamp,
+  updateDoc,
   where,
 } from 'firebase/firestore';
 import {
   db,
   ensureUserProfile,
+  formatFirestoreDate,
   getFriendlyFirestoreErrorMessage,
   getNextSequenceNumber,
   getUtf8ByteLength,
@@ -26,7 +28,18 @@ import {
   sanitizeRequiredText,
   sanitizeText,
 } from '@/lib/firebase';
+import {
+  DEFAULT_DRIVE_ROOT_FOLDER_ID,
+  DriveApiError,
+  ensureEstablishmentDriveStructure,
+  ensureRequisicaoDriveFolders,
+  extractDriveFolderId,
+  isSafeDriveUrl,
+  uploadBlobToDriveFolder,
+} from '@/lib/googleDrive';
+import { generateRequisicaoPdfBlob } from '@/lib/pdfGenerator';
 import { useAuth } from '@/components/FirebaseProvider';
+import GoogleDriveButton from '@/components/GoogleDriveButton';
 import type { EstabelecimentoCompleto } from './page';
 
 type ProdutoComParametros = {
@@ -82,7 +95,15 @@ const defaultParametrosState = Object.keys(allParametroKeys).reduce((acc, key) =
 }, {} as { [key: string]: boolean });
 
 export default function FormularioRequisicao({ estabelecimentos }: FormularioProps) {
-  const { user, isAuthReady, canGlobalRead } = useAuth();
+  const {
+    user,
+    isAuthReady,
+    canGlobalRead,
+    driveAccessToken,
+    isDriveConnected,
+    connectGoogleDrive,
+    clearDriveToken,
+  } = useAuth();
 
   const [tipoAnalise, setTipoAnalise] = useState('');
   const [selectedEstabelecimentoId, setSelectedEstabelecimentoId] = useState('');
@@ -108,6 +129,8 @@ export default function FormularioRequisicao({ estabelecimentos }: FormularioPro
   const [produtos, setProdutos] = useState<ProdutoComParametros[]>([]);
   const [loadingProdutos, setLoadingProdutos] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [syncDriveAfterSave, setSyncDriveAfterSave] = useState(true);
+  const [connectingDrive, setConnectingDrive] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [grupoAnalise, setGrupoAnalise] = useState('ambas');
@@ -471,8 +494,10 @@ export default function FormularioRequisicao({ estabelecimentos }: FormularioPro
         updated_at: serverTimestamp(),
       };
 
+      let createdReqId = '';
       try {
-        await addDoc(collection(db, 'requisicoes'), payload);
+        const createdRef = await addDoc(collection(db, 'requisicoes'), payload);
+        createdReqId = createdRef.id;
       } catch (writeErr: unknown) {
         if (isQuotaExceededError(writeErr)) {
           setFeedback({ type: 'error', text: getFriendlyFirestoreErrorMessage(writeErr) });
@@ -507,9 +532,107 @@ export default function FormularioRequisicao({ estabelecimentos }: FormularioPro
         return;
       }
 
+      let driveStatusNote = '';
+      if (syncDriveAfterSave && createdReqId && driveAccessToken) {
+        try {
+          let rootFolderId = DEFAULT_DRIVE_ROOT_FOLDER_ID;
+          const cfgSnap = await getDoc(doc(db, 'configuracoes', 'drive')).catch(() => null);
+          const cfgId = cfgSnap?.exists()
+            ? (cfgSnap.data()?.root_folder_id as string | undefined)
+            : undefined;
+          if (cfgId && extractDriveFolderId(cfgId)) {
+            rootFolderId = cfgId;
+          }
+
+          const estFolders = await ensureEstablishmentDriveStructure(
+            driveAccessToken,
+            estabelecimento,
+            rootFolderId
+          );
+
+          if (
+            estabelecimento.drive_folder_id !== estFolders.drive_folder_id ||
+            estabelecimento.drive_req_folder_id !== estFolders.drive_req_folder_id ||
+            estabelecimento.drive_analises_folder_id !== estFolders.drive_analises_folder_id
+          ) {
+            await updateDoc(doc(db, 'estabelecimentos', estabelecimento.id), {
+              drive_folder_id: estFolders.drive_folder_id,
+              drive_folder_url: estFolders.drive_folder_url,
+              drive_req_folder_id: estFolders.drive_req_folder_id,
+              drive_req_folder_url: estFolders.drive_req_folder_url,
+              drive_analises_folder_id: estFolders.drive_analises_folder_id,
+              drive_analises_folder_url: estFolders.drive_analises_folder_url,
+              updated_at: serverTimestamp(),
+            }).catch(() => {});
+          }
+
+          const reqFolders = await ensureRequisicaoDriveFolders(driveAccessToken, estFolders, {
+            numero,
+            tipo_analise: draftFields.tipo_analise,
+            produto_nome: draftFields.produto_nome,
+          });
+
+          const keys = Object.keys(paramSet);
+          const microList = keys
+            .filter((k) => paramSet[k].grupo === 'micro' && Boolean(sanitizedParams[k]))
+            .map((k) => paramSet[k].nome);
+          const fisicoList = keys
+            .filter((k) => paramSet[k].grupo === 'fisico' && Boolean(sanitizedParams[k]))
+            .map((k) => paramSet[k].nome);
+
+          const { blob, filename } = await generateRequisicaoPdfBlob({
+            numero,
+            tipo_analise: draftFields.tipo_analise,
+            estabelecimento_nome: draftFields.estabelecimento_nome,
+            estabelecimento_numero_sim: draftFields.estabelecimento_numero_sim,
+            estabelecimento_cnpj_cpf: draftFields.estabelecimento_cnpj_cpf,
+            estabelecimento_endereco: draftFields.estabelecimento_endereco,
+            produto_nome: draftFields.produto_nome,
+            data_producao_lote: draftFields.data_producao_lote,
+            data_validade_formatada: formatFirestoreDate(draftFields.data_validade),
+            data_coleta_formatada: formatFirestoreDate(draftFields.data_coleta),
+            hora_coleta: draftFields.hora_coleta,
+            temp_produto: draftFields.temp_produto,
+            temp_ambiente: draftFields.temp_ambiente,
+            mes_referencia: draftFields.mes_referencia,
+            numero_lacre: draftFields.numero_lacre,
+            observacoes: draftFields.observacoes,
+            medicoesMicro: microList,
+            medicoesFisico: fisicoList,
+          });
+
+          await uploadBlobToDriveFolder(
+            driveAccessToken,
+            reqFolders.drive_req_folder_id,
+            filename,
+            blob,
+            'application/pdf'
+          );
+
+          await updateDoc(doc(db, 'requisicoes', createdReqId), {
+            drive_req_folder_id: reqFolders.drive_req_folder_id,
+            drive_req_folder_url: reqFolders.drive_req_folder_url,
+            drive_analise_folder_id: reqFolders.drive_analise_folder_id,
+            drive_analise_folder_url: reqFolders.drive_analise_folder_url,
+            updated_at: serverTimestamp(),
+          });
+
+          driveStatusNote = ` Pastas no Google Drive criadas e PDF "${filename}" enviado para Requerimentos.`;
+        } catch (driveErr: unknown) {
+          if (driveErr instanceof DriveApiError && driveErr.code === 'TOKEN_EXPIRED') {
+            clearDriveToken();
+          }
+          driveStatusNote =
+            ' (Aviso: o envio automático para o Google Drive não pôde ser concluído agora; você pode criar as pastas pela tela de Detalhes ou Google Drive.)';
+        }
+      } else if (syncDriveAfterSave && !driveAccessToken) {
+        driveStatusNote =
+          ' (Google Drive não conectado nesta sessão; conecte no menu Google Drive ou nos Detalhes da requisição para criar as pastas.)';
+      }
+
       setFeedback({
         type: 'success',
-        text: `Requisição Nº ${numero} enviada com sucesso!`,
+        text: `Requisição Nº ${numero} enviada com sucesso!${driveStatusNote}`,
       });
       setTipoAnalise('');
       setSelectedEstabelecimentoId('');
@@ -706,6 +829,89 @@ export default function FormularioRequisicao({ estabelecimentos }: FormularioPro
       <div className="border rounded-lg p-6">
         <h3 className="text-xl font-semibold text-gray-800 mb-4">Observações</h3>
         <textarea maxLength={2000} value={observacoes} onChange={(e) => setObservacoes(e.target.value)} rows={4} className="w-full mt-1 p-2 border border-gray-300 rounded-md text-gray-800"></textarea>
+      </div>
+
+      <div className="border rounded-lg p-5 bg-slate-50 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div>
+            <h3 className="text-base font-semibold text-slate-900">
+              Google Drive — Pastas de Requerimentos e Análises
+            </h3>
+            <p className="text-xs text-slate-600">
+              Cria subpastas desta requisição dentro das pastas <strong>Requerimentos</strong> e{' '}
+              <strong>Análises</strong> do estabelecimento e envia o PDF automaticamente.
+            </p>
+          </div>
+          {!isDriveConnected ? (
+            <GoogleDriveButton
+              compact
+              disabled={connectingDrive}
+              label={connectingDrive ? 'Conectando...' : 'Conectar Google Drive'}
+              onClick={async () => {
+                setConnectingDrive(true);
+                try {
+                  await connectGoogleDrive();
+                } catch (err) {
+                  setFeedback({
+                    type: 'error',
+                    text: err instanceof Error ? err.message : 'Erro ao conectar Google Drive.',
+                  });
+                } finally {
+                  setConnectingDrive(false);
+                }
+              }}
+            />
+          ) : (
+            <span className="px-2.5 py-1 text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-md self-start">
+              Drive Conectado
+            </span>
+          )}
+        </div>
+
+        <label className="flex items-center gap-2 text-sm text-slate-800">
+          <input
+            type="checkbox"
+            checked={syncDriveAfterSave}
+            onChange={(e) => setSyncDriveAfterSave(e.target.checked)}
+            className="rounded text-blue-600"
+          />
+          Criar pastas no Google Drive e enviar PDF após salvar requisição
+        </label>
+
+        {selectedEstabelecimento && (
+          <div className="flex flex-wrap gap-2 text-xs">
+            {isSafeDriveUrl(selectedEstabelecimento.drive_folder_url) && (
+              <a
+                href={selectedEstabelecimento.drive_folder_url!}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2.5 py-1 bg-white border border-slate-300 rounded text-slate-700 hover:bg-slate-100"
+              >
+                Abrir Pasta do Estabelecimento
+              </a>
+            )}
+            {isSafeDriveUrl(selectedEstabelecimento.drive_req_folder_url) && (
+              <a
+                href={selectedEstabelecimento.drive_req_folder_url!}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2.5 py-1 bg-blue-50 border border-blue-200 rounded text-blue-700 hover:bg-blue-100"
+              >
+                Abrir Pasta Requerimentos
+              </a>
+            )}
+            {isSafeDriveUrl(selectedEstabelecimento.drive_analises_folder_url) && (
+              <a
+                href={selectedEstabelecimento.drive_analises_folder_url!}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="px-2.5 py-1 bg-emerald-50 border border-emerald-200 rounded text-emerald-700 hover:bg-emerald-100"
+              >
+                Abrir Pasta Análises
+              </a>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="flex justify-end pt-4">
