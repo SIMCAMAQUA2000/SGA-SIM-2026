@@ -23,7 +23,6 @@ import {
   formatFirestoreDate,
   getNextSequenceNumber,
   handleFirestoreError,
-  isUserAdmin,
   OperationType,
   sanitizeText,
 } from '@/lib/firebase';
@@ -140,7 +139,9 @@ export default function DetalhesRequisicao() {
   const params = useParams();
   const id = params.id as string;
   const router = useRouter();
-  const { user, isAuthReady } = useAuth();
+  const { user, isAuthReady, isAdmin, canGlobalRead, permissions } = useAuth();
+  const canEditLaudo = isAdmin || permissions.editar_laudos_status;
+  const canManageRnc = isAdmin || permissions.gerenciar_rnc;
 
   const [requisicao, setRequisicao] = useState<RequisicaoDetalhes | null>(null);
   const [loading, setLoading] = useState(true);
@@ -215,7 +216,7 @@ export default function DetalhesRequisicao() {
         setLaudoUrlInput(data.laudo_url || '');
         document.title = `Req Nº ${data.numero ?? data.id} - ${data.estabelecimento_nome || 'Detalhes'}`;
 
-        const rncQuery = isUserAdmin(user.email)
+        const rncQuery = canGlobalRead
           ? query(collection(db, 'rnc'), where('requisicao_id', '==', id))
           : query(collection(db, 'rnc'), where('ownerId', '==', user.uid));
 
@@ -238,7 +239,7 @@ export default function DetalhesRequisicao() {
     return () => {
       document.title = 'SGA-SIM Camaquã';
     };
-  }, [isAuthReady, user, id]);
+  }, [isAuthReady, user, id, canGlobalRead]);
 
   const handleDownloadLaudo = async () => {
     if (!requisicao?.has_laudo_arquivo) return;
@@ -303,7 +304,7 @@ export default function DetalhesRequisicao() {
       }
 
       const isTerminalLocked =
-        !isUserAdmin(user.email) &&
+        !isAdmin &&
         (requisicao.status === 'Conforme' || requisicao.status === 'Não Conforme');
 
       const finalStatus = isTerminalLocked ? requisicao.status : novoStatus;
@@ -401,7 +402,7 @@ export default function DetalhesRequisicao() {
   const hasFisicoAnalyses = medicoesFisico.length > 0;
 
   const canChangeStatus =
-    isUserAdmin(user?.email) || requisicao.status === 'Pendente';
+    isAdmin || requisicao.status === 'Pendente';
 
   return (
     <>
@@ -430,50 +431,88 @@ export default function DetalhesRequisicao() {
             Gerenciar Laudo e Resultado
           </h3>
           <div className="p-6 space-y-6">
-            <form onSubmit={handleSaveLaudo} className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-sm font-medium text-gray-700">Status da Análise</label>
-                  <select
-                    id="status"
-                    value={novoStatus}
-                    disabled={!canChangeStatus}
-                    onChange={(e) => setNovoStatus(e.target.value)}
-                    className="w-full mt-1 p-2 bg-white border border-gray-300 rounded-md text-gray-800 disabled:bg-gray-100"
-                  >
-                    <option value="Pendente">Pendente</option>
-                    <option value="Conforme">Conforme</option>
-                    <option value="Não Conforme">Não Conforme</option>
-                  </select>
+            {canEditLaudo ? (
+              <form onSubmit={handleSaveLaudo} className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700">Status da Análise</label>
+                    <select
+                      id="status"
+                      value={novoStatus}
+                      disabled={!canChangeStatus}
+                      onChange={(e) => setNovoStatus(e.target.value)}
+                      className="w-full mt-1 p-2 bg-white border border-gray-300 rounded-md text-gray-800 disabled:bg-gray-100"
+                    >
+                      <option value="Pendente">Pendente</option>
+                      <option value="Conforme">Conforme</option>
+                      <option value="Não Conforme">Não Conforme</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-gray-700">Anexar/Substituir Laudo (PDF, JPG — até 650 KB)</label>
+                    <input
+                      type="file"
+                      onChange={(e) => setSelectedFile(e.target.files ? e.target.files[0] : null)}
+                      accept=".pdf,.jpg,.jpeg,.png"
+                      className="w-full mt-1 text-sm text-gray-700 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border file:border-gray-300 file:bg-white file:text-gray-700 hover:file:bg-gray-100"
+                    />
+                  </div>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700">Anexar/Substituir Laudo (PDF, JPG — até 650 KB)</label>
+                  <label className="block text-sm font-medium text-gray-700">Link externo do Laudo (Opcional)</label>
                   <input
-                    type="file"
-                    onChange={(e) => setSelectedFile(e.target.files ? e.target.files[0] : null)}
-                    accept=".pdf,.jpg,.jpeg,.png"
-                    className="w-full mt-1 text-sm text-gray-700 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border file:border-gray-300 file:bg-white file:text-gray-700 hover:file:bg-gray-100"
+                    type="url"
+                    maxLength={2000}
+                    placeholder="https://..."
+                    value={laudoUrlInput}
+                    onChange={(e) => setLaudoUrlInput(e.target.value)}
+                    className="w-full mt-1 p-2 bg-white border border-gray-300 rounded-md text-gray-800"
                   />
                 </div>
-              </div>
-              <div>
-                <label className="block text-sm font-medium text-gray-700">Link externo do Laudo (Opcional)</label>
-                <input
-                  type="url"
-                  maxLength={2000}
-                  placeholder="https://..."
-                  value={laudoUrlInput}
-                  onChange={(e) => setLaudoUrlInput(e.target.value)}
-                  className="w-full mt-1 p-2 bg-white border border-gray-300 rounded-md text-gray-800"
-                />
-              </div>
-              <div className="flex justify-between items-center">
-                <div className="space-x-4">
+                <div className="flex justify-between items-center">
+                  <div className="space-x-4">
+                    {requisicao.has_laudo_arquivo && (
+                      <button
+                        type="button"
+                        onClick={handleDownloadLaudo}
+                        className="text-sm text-blue-600 hover:underline"
+                      >
+                        Baixar {requisicao.laudo_nome || 'laudo anexado'}
+                      </button>
+                    )}
+                    {requisicao.laudo_url && (
+                      <a
+                        href={requisicao.laudo_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-sm text-blue-600 hover:underline break-all"
+                      >
+                        Abrir link do laudo
+                      </a>
+                    )}
+                    {!requisicao.has_laudo_arquivo && !requisicao.laudo_url && (
+                      <span className="text-sm text-gray-500">Nenhum laudo anexado.</span>
+                    )}
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={uploading}
+                    className="px-4 py-2 text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:bg-gray-400"
+                  >
+                    {uploading ? 'Salvando...' : 'Salvar Laudo'}
+                  </button>
+                </div>
+                {message && <p className="text-center text-sm text-gray-600">{message}</p>}
+              </form>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-x-4 text-sm">
+                  <span className="font-medium text-gray-700">Status atual: {requisicao.status}</span>
                   {requisicao.has_laudo_arquivo && (
                     <button
                       type="button"
                       onClick={handleDownloadLaudo}
-                      className="text-sm text-blue-600 hover:underline"
+                      className="text-blue-600 hover:underline"
                     >
                       Baixar {requisicao.laudo_nome || 'laudo anexado'}
                     </button>
@@ -483,25 +522,15 @@ export default function DetalhesRequisicao() {
                       href={requisicao.laudo_url}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="text-sm text-blue-600 hover:underline break-all"
+                      className="text-blue-600 hover:underline break-all"
                     >
                       Abrir link do laudo
                     </a>
                   )}
-                  {!requisicao.has_laudo_arquivo && !requisicao.laudo_url && (
-                    <span className="text-sm text-gray-500">Nenhum laudo anexado.</span>
-                  )}
                 </div>
-                <button
-                  type="submit"
-                  disabled={uploading}
-                  className="px-4 py-2 text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:bg-gray-400"
-                >
-                  {uploading ? 'Salvando...' : 'Salvar Laudo'}
-                </button>
+                <span className="text-xs text-gray-500">Visualização somente leitura</span>
               </div>
-              {message && <p className="text-center text-sm text-gray-600">{message}</p>}
-            </form>
+            )}
 
             {requisicao.status === 'Não Conforme' && (
               <div className="border-t border-gray-300 pt-6 mt-6">
@@ -510,15 +539,17 @@ export default function DetalhesRequisicao() {
                   <div className="flex items-center justify-between bg-red-50 p-4 rounded-md border border-red-200">
                     <p className="text-red-800 font-medium">Existe um RNC aberto para esta requisição.</p>
                     <Link href={`/rnc/${rncId}`} className="px-6 py-2 font-bold text-white bg-red-600 rounded-md hover:bg-red-700 transition-colors">
-                      Ver / Editar RNC
+                      {canManageRnc ? 'Ver / Editar RNC' : 'Visualizar RNC'}
                     </Link>
                   </div>
                 ) : (
                   <div className="flex items-center justify-between bg-yellow-50 p-4 rounded-md border border-yellow-200">
                     <p className="text-yellow-800 font-medium">Nenhum RNC foi gerado ainda para esta não conformidade.</p>
-                    <button onClick={handleGerarRNC} className="px-6 py-2 font-bold text-white bg-red-600 rounded-md hover:bg-red-700 transition-colors">
-                      Gerar RNC Agora
-                    </button>
+                    {canManageRnc && (
+                      <button onClick={handleGerarRNC} className="px-6 py-2 font-bold text-white bg-red-600 rounded-md hover:bg-red-700 transition-colors">
+                        Gerar RNC Agora
+                      </button>
+                    )}
                   </div>
                 )}
               </div>

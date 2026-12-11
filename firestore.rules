@@ -45,6 +45,49 @@ service cloud.firestore {
       return isAdminEmail() || isAdminDoc();
     }
 
+    function hasUserDoc() {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isActiveMember() {
+      return isAdmin() || (
+        hasUserDoc() &&
+        userDoc().role in ['servidor', 'user', 'visualizador'] &&
+        (!('ativo' in userDoc()) || userDoc().ativo == true)
+      );
+    }
+
+    function canWriteMember() {
+      return isAdmin() || (
+        hasUserDoc() &&
+        userDoc().role in ['servidor', 'user'] &&
+        (!('ativo' in userDoc()) || userDoc().ativo == true)
+      );
+    }
+
+    function canGlobalRead() {
+      return isAdmin() || (
+        isActiveMember() &&
+        'permissoes' in userDoc() &&
+        userDoc().permissoes is map &&
+        'ver_todos_registros' in userDoc().permissoes &&
+        userDoc().permissoes.ver_todos_registros == true
+      );
+    }
+
+    function hasPerm(permKey) {
+      return isAdmin() || (
+        canWriteMember() && (
+          !('permissoes' in userDoc()) ||
+          (userDoc().permissoes is map && permKey in userDoc().permissoes && userDoc().permissoes[permKey] == true)
+        )
+      );
+    }
+
     function isValidProdutoParametros(m) {
       return m is map && m.size() <= 20 &&
         m.keys().hasOnly([
@@ -110,6 +153,24 @@ service cloud.firestore {
         ]);
     }
 
+    function isValidUserPermissoes(m) {
+      return m is map && m.size() <= 6 &&
+        m.keys().hasOnly([
+          'ver_todos_registros',
+          'criar_requisicoes',
+          'editar_laudos_status',
+          'gerenciar_cadastros',
+          'gerenciar_rnc',
+          'importar_dados'
+        ]) &&
+        (!('ver_todos_registros' in m) || m.ver_todos_registros is bool) &&
+        (!('criar_requisicoes' in m) || m.criar_requisicoes is bool) &&
+        (!('editar_laudos_status' in m) || m.editar_laudos_status is bool) &&
+        (!('gerenciar_cadastros' in m) || m.gerenciar_cadastros is bool) &&
+        (!('gerenciar_rnc' in m) || m.gerenciar_rnc is bool) &&
+        (!('importar_dados' in m) || m.importar_dados is bool);
+    }
+
     function produtoExists(prodId) {
       return exists(/databases/$(database)/documents/produtos/$(prodId));
     }
@@ -127,23 +188,56 @@ service cloud.firestore {
 
     function canAccessEstabelecimento(estId) {
       return exists(/databases/$(database)/documents/estabelecimentos/$(estId)) &&
-        (isAdminEmail() ||
-          isEstabelecimentoOwner(get(/databases/$(database)/documents/estabelecimentos/$(estId)).data) ||
-          isAdminDoc());
+        (isAdmin() ||
+          canGlobalRead() ||
+          isEstabelecimentoOwner(get(/databases/$(database)/documents/estabelecimentos/$(estId)).data));
     }
 
     // --- Validation Blueprints ---
+    function isValidAdmin(data) {
+      return data.keys().hasAll(['role', 'email', 'created_at']) &&
+        data.keys().hasOnly(['role', 'email', 'displayName', 'updated_by', 'created_at']) &&
+        data.role is string && data.role == 'admin' &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        (!('displayName' in data) || data.displayName == null || (data.displayName is string && data.displayName.size() <= 200)) &&
+        (!('updated_by' in data) || data.updated_by == null || (data.updated_by is string && data.updated_by.size() <= 200)) &&
+        data.created_at is timestamp;
+    }
+
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'email', 'role', 'created_at', 'updated_at']) &&
-        data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'role', 'created_at', 'updated_at', 'last_login_at']) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'photoURL', 'authProvider',
+          'role', 'ativo', 'permissoes', 'aprovado_por', 'aprovado_em',
+          'created_at', 'updated_at', 'last_login_at'
+        ]) &&
         isValidId(data.uid) &&
         data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
         (!('displayName' in data) || data.displayName == null || (data.displayName is string && data.displayName.size() <= 200)) &&
         (!('photoURL' in data) || data.photoURL == null || (data.photoURL is string && data.photoURL.size() <= 1000)) &&
-        data.role is string && data.role == 'user' &&
+        (!('authProvider' in data) || data.authProvider == null || (data.authProvider is string && data.authProvider.size() <= 50)) &&
+        data.role is string && data.role in ['admin', 'servidor', 'user', 'visualizador', 'pendente', 'bloqueado'] &&
+        (!('ativo' in data) || data.ativo is bool) &&
+        (!('permissoes' in data) || data.permissoes == null || isValidUserPermissoes(data.permissoes)) &&
+        (!('aprovado_por' in data) || data.aprovado_por == null || (data.aprovado_por is string && data.aprovado_por.size() <= 200)) &&
+        (!('aprovado_em' in data) || data.aprovado_em == null || data.aprovado_em is timestamp) &&
         data.created_at is timestamp &&
         data.updated_at is timestamp &&
         (!('last_login_at' in data) || data.last_login_at == null || data.last_login_at is timestamp);
+    }
+
+    function isValidAuditoriaSeguranca(data) {
+      return data.keys().hasAll(['ator_uid', 'ator_email', 'alvo_uid', 'alvo_email', 'acao', 'created_at']) &&
+        data.keys().hasOnly(['ator_uid', 'ator_email', 'alvo_uid', 'alvo_email', 'acao', 'detalhes', 'role_anterior', 'role_novo', 'created_at']) &&
+        isValidId(data.ator_uid) &&
+        data.ator_email is string && data.ator_email.size() >= 3 && data.ator_email.size() <= 200 &&
+        isValidId(data.alvo_uid) &&
+        data.alvo_email is string && data.alvo_email.size() >= 3 && data.alvo_email.size() <= 200 &&
+        data.acao is string && data.acao.size() >= 1 && data.acao.size() <= 80 &&
+        (!('detalhes' in data) || data.detalhes == null || (data.detalhes is string && data.detalhes.size() <= 500)) &&
+        (!('role_anterior' in data) || data.role_anterior == null || (data.role_anterior is string && data.role_anterior.size() <= 30)) &&
+        (!('role_novo' in data) || data.role_novo == null || (data.role_novo is string && data.role_novo.size() <= 30)) &&
+        data.created_at is timestamp;
     }
 
     function isValidCounter(data) {
@@ -257,30 +351,68 @@ service cloud.firestore {
 
     // --- Collection Rules ---
     match /admins/{userId} {
-      allow get: if isVerified() && isValidId(userId) && (isAdminEmail() || request.auth.uid == userId);
-      allow list, create, update, delete: if false;
+      allow get: if isVerified() && isValidId(userId) && (isAdmin() || request.auth.uid == userId);
+      allow list: if isVerified() && isAdmin();
+      allow create, update: if isVerified() && isValidId(userId) &&
+        isValidAdmin(incoming()) &&
+        isAdmin() &&
+        incoming().created_at == request.time;
+      allow delete: if isVerified() && isValidId(userId) && isAdmin() && userId != request.auth.uid;
+    }
+
+    match /auditoria_seguranca/{logId} {
+      allow get: if isVerified() && isValidId(logId) && isAdmin();
+      allow list: if isVerified() && isAdmin();
+      allow create: if isVerified() && isValidId(logId) &&
+        isValidAuditoriaSeguranca(incoming()) &&
+        isAdmin() &&
+        incoming().ator_uid == request.auth.uid &&
+        incoming().created_at == request.time;
+      allow update, delete: if false;
     }
 
     match /users/{userId} {
       allow get: if isVerified() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
-      allow list: if isVerified() && (isAdminEmail() || existing().uid == request.auth.uid);
+      allow list: if isVerified() && (isAdmin() || existing().uid == request.auth.uid);
       allow create: if isVerified() && isValidId(userId) &&
         request.auth.uid == userId &&
         isValidUserProfile(incoming()) &&
         incoming().uid == request.auth.uid &&
-        incoming().role == 'user' &&
+        (
+          (isAdminEmail() && incoming().role == 'admin' && 'ativo' in incoming() && incoming().ativo == true) ||
+          (!isAdminEmail() && incoming().role == 'pendente' && 'ativo' in incoming() && incoming().ativo == false && (!('permissoes' in incoming()) || incoming().permissoes == null))
+        ) &&
         incoming().created_at == request.time &&
         incoming().updated_at == request.time &&
         (!('last_login_at' in incoming()) || incoming().last_login_at == null || incoming().last_login_at == request.time);
       allow update: if isVerified() && isValidId(userId) &&
-        (request.auth.uid == userId || isAdmin()) &&
         isValidUserProfile(incoming()) &&
         incoming().uid == existing().uid &&
-        incoming().role == existing().role &&
         incoming().created_at == existing().created_at &&
         incoming().updated_at == request.time &&
-        (!('last_login_at' in incoming()) || incoming().last_login_at == null || incoming().last_login_at == request.time || incoming().last_login_at == existing().last_login_at) &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoURL', 'updated_at', 'last_login_at']);
+        (
+          (
+            request.auth.uid == userId &&
+            (
+              (isAdminEmail() &&
+                incoming().role == 'admin' &&
+                (!('ativo' in incoming()) || incoming().ativo == true) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoURL', 'authProvider', 'role', 'ativo', 'permissoes', 'updated_at', 'last_login_at'])
+              ) ||
+              (incoming().role == existing().role &&
+                (!('ativo' in existing()) || ('ativo' in incoming() && incoming().ativo == existing().ativo)) &&
+                (!('permissoes' in existing()) || ('permissoes' in incoming() && incoming().permissoes == existing().permissoes)) &&
+                incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoURL', 'authProvider', 'updated_at', 'last_login_at'])
+              )
+            ) &&
+            (!('last_login_at' in incoming()) || incoming().last_login_at == null || incoming().last_login_at == request.time || ('last_login_at' in existing() && incoming().last_login_at == existing().last_login_at))
+          ) ||
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['role', 'ativo', 'permissoes', 'aprovado_por', 'aprovado_em', 'updated_at']) &&
+            (!('aprovado_em' in incoming()) || incoming().aprovado_em == null || incoming().aprovado_em == request.time || ('aprovado_em' in existing() && incoming().aprovado_em == existing().aprovado_em))
+          )
+        );
       allow delete: if false;
     }
 
@@ -289,13 +421,14 @@ service cloud.firestore {
       allow list, delete: if false;
       allow create: if isVerified() && isValidId(userId) && isValidId(counterName) &&
         isValidCounter(incoming()) &&
+        canWriteMember() &&
         request.auth.uid == userId &&
         incoming().ownerId == request.auth.uid &&
         incoming().count >= 1 &&
         incoming().updated_at == request.time;
       allow update: if isVerified() && isValidId(userId) && isValidId(counterName) &&
         isValidCounter(incoming()) &&
-        (request.auth.uid == userId || isAdmin()) &&
+        (isAdmin() || (canWriteMember() && request.auth.uid == userId)) &&
         incoming().ownerId == existing().ownerId &&
         incoming().count >= existing().count + 1 &&
         incoming().updated_at == request.time &&
@@ -303,35 +436,39 @@ service cloud.firestore {
     }
 
     match /estabelecimentos/{estabelecimentoId} {
-      allow get: if isVerified() && isValidId(estabelecimentoId) && (resource == null || isAdmin() || existing().ownerId == request.auth.uid);
-      allow list: if isVerified() && (isAdminEmail() || existing().ownerId == request.auth.uid);
+      allow get: if isVerified() && isValidId(estabelecimentoId) && (resource == null || isAdmin() || canGlobalRead() || (isActiveMember() && existing().ownerId == request.auth.uid));
+      allow list: if isVerified() && (isAdmin() || canGlobalRead() || (isActiveMember() && existing().ownerId == request.auth.uid));
       allow create: if isVerified() && isValidId(estabelecimentoId) &&
         isValidEstabelecimento(incoming()) &&
+        hasPerm('gerenciar_cadastros') &&
         incoming().ownerId == request.auth.uid &&
         incoming().created_at == request.time &&
         incoming().updated_at == request.time;
       allow update: if isVerified() && isValidId(estabelecimentoId) &&
         isValidEstabelecimento(incoming()) &&
-        (isAdmin() || existing().ownerId == request.auth.uid) &&
+        hasPerm('gerenciar_cadastros') &&
+        (isAdmin() || canGlobalRead() || existing().ownerId == request.auth.uid) &&
         incoming().ownerId == existing().ownerId &&
         incoming().created_at == existing().created_at &&
         incoming().updated_at == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'cnpj_cpf', 'numero_sim', 'endereco', 'email_laudo', 'email_cobranca', 'updated_at']);
-      allow delete: if isVerified() && isValidId(estabelecimentoId) && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow delete: if isVerified() && isValidId(estabelecimentoId) && (isAdmin() || (hasPerm('gerenciar_cadastros') && (canGlobalRead() || existing().ownerId == request.auth.uid)));
     }
 
     match /produtos/{produtoId} {
-      allow get: if isVerified() && isValidId(produtoId) && (resource == null || isAdmin() || existing().ownerId == request.auth.uid);
-      allow list: if isVerified() && (isAdminEmail() || existing().ownerId == request.auth.uid);
+      allow get: if isVerified() && isValidId(produtoId) && (resource == null || isAdmin() || canGlobalRead() || (isActiveMember() && existing().ownerId == request.auth.uid));
+      allow list: if isVerified() && (isAdmin() || canGlobalRead() || (isActiveMember() && existing().ownerId == request.auth.uid));
       allow create: if isVerified() && isValidId(produtoId) &&
         isValidProduto(incoming()) &&
+        hasPerm('gerenciar_cadastros') &&
         incoming().ownerId == request.auth.uid &&
         incoming().created_at == request.time &&
         incoming().updated_at == request.time &&
         canAccessEstabelecimento(incoming().estabelecimento_id);
       allow update: if isVerified() && isValidId(produtoId) &&
         isValidProduto(incoming()) &&
-        (isAdmin() || existing().ownerId == request.auth.uid) &&
+        hasPerm('gerenciar_cadastros') &&
+        (isAdmin() || canGlobalRead() || existing().ownerId == request.auth.uid) &&
         incoming().ownerId == existing().ownerId &&
         incoming().estabelecimento_id == existing().estabelecimento_id &&
         incoming().created_at == existing().created_at &&
@@ -339,22 +476,23 @@ service cloud.firestore {
         (
           incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'numero_registro', 'updated_at']) ||
           incoming().diff(existing()).affectedKeys().hasOnly(['parametros', 'updated_at']) ||
-          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'numero_registro', 'parametros', 'updated_at']))
+          ((isAdmin() || canGlobalRead()) && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'numero_registro', 'parametros', 'updated_at']))
         );
-      allow delete: if isVerified() && isValidId(produtoId) && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow delete: if isVerified() && isValidId(produtoId) && (isAdmin() || (hasPerm('gerenciar_cadastros') && (canGlobalRead() || existing().ownerId == request.auth.uid)));
     }
 
     match /parametros_padrao/{paramId} {
-      allow get: if isVerified() && isValidId(paramId) && (resource == null || isAdmin() || existing().ownerId == request.auth.uid);
-      allow list: if isVerified() && (isAdminEmail() || existing().ownerId == request.auth.uid);
+      allow get: if isVerified() && isValidId(paramId) && (resource == null || isAdmin() || (isActiveMember() && existing().ownerId == request.auth.uid));
+      allow list: if isVerified() && (isAdmin() || (isActiveMember() && existing().ownerId == request.auth.uid));
       allow create: if isVerified() && isValidId(paramId) &&
         isValidParametrosPadrao(incoming()) &&
+        canWriteMember() &&
         incoming().ownerId == request.auth.uid &&
         incoming().created_at == request.time &&
         incoming().updated_at == request.time;
       allow update: if isVerified() && isValidId(paramId) &&
         isValidParametrosPadrao(incoming()) &&
-        (isAdmin() || existing().ownerId == request.auth.uid) &&
+        (isAdmin() || (canWriteMember() && existing().ownerId == request.auth.uid)) &&
         incoming().ownerId == existing().ownerId &&
         incoming().tipo_analise == existing().tipo_analise &&
         incoming().created_at == existing().created_at &&
@@ -364,10 +502,11 @@ service cloud.firestore {
     }
 
     match /requisicoes/{requisicaoId} {
-      allow get: if isVerified() && isValidId(requisicaoId) && (resource == null || isAdmin() || existing().ownerId == request.auth.uid);
-      allow list: if isVerified() && (isAdminEmail() || existing().ownerId == request.auth.uid);
+      allow get: if isVerified() && isValidId(requisicaoId) && (resource == null || isAdmin() || canGlobalRead() || (isActiveMember() && existing().ownerId == request.auth.uid));
+      allow list: if isVerified() && (isAdmin() || canGlobalRead() || (isActiveMember() && existing().ownerId == request.auth.uid));
       allow create: if isVerified() && isValidId(requisicaoId) &&
         isValidRequisicao(incoming()) &&
+        hasPerm('criar_requisicoes') &&
         incoming().ownerId == request.auth.uid &&
         (incoming().status == 'Pendente' || isAdmin()) &&
         incoming().created_at == request.time &&
@@ -376,7 +515,8 @@ service cloud.firestore {
         hasValidOptionalProduto(incoming());
       allow update: if isVerified() && isValidId(requisicaoId) &&
         isValidRequisicao(incoming()) &&
-        (isAdmin() || existing().ownerId == request.auth.uid) &&
+        hasPerm('editar_laudos_status') &&
+        (isAdmin() || canGlobalRead() || existing().ownerId == request.auth.uid) &&
         incoming().ownerId == existing().ownerId &&
         incoming().numero == existing().numero &&
         incoming().tipo_analise == existing().tipo_analise &&
@@ -388,54 +528,58 @@ service cloud.firestore {
           (existing().status == 'Pendente' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'laudo_url', 'laudo_nome', 'has_laudo_arquivo', 'updated_at'])) ||
           (existing().status in ['Conforme', 'Não Conforme'] && incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly(['laudo_url', 'laudo_nome', 'has_laudo_arquivo', 'updated_at']))
         );
-      allow delete: if isVerified() && isValidId(requisicaoId) && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow delete: if isVerified() && isValidId(requisicaoId) && (isAdmin() || (hasPerm('criar_requisicoes') && existing().ownerId == request.auth.uid));
     }
 
     match /laudos/{requisicaoId} {
-      allow get: if isVerified() && isValidId(requisicaoId) && (resource == null || isAdmin() || existing().ownerId == request.auth.uid);
-      allow list: if isVerified() && (isAdminEmail() || existing().ownerId == request.auth.uid);
+      allow get: if isVerified() && isValidId(requisicaoId) && (resource == null || isAdmin() || canGlobalRead() || (isActiveMember() && existing().ownerId == request.auth.uid));
+      allow list: if isVerified() && (isAdmin() || canGlobalRead() || (isActiveMember() && existing().ownerId == request.auth.uid));
       allow create: if isVerified() && isValidId(requisicaoId) &&
         isValidLaudo(incoming()) &&
+        hasPerm('editar_laudos_status') &&
         incoming().requisicao_id == requisicaoId &&
         incoming().created_at == request.time &&
         incoming().updated_at == request.time &&
         exists(/databases/$(database)/documents/requisicoes/$(requisicaoId)) &&
         (
-          (incoming().ownerId == request.auth.uid && (isAdmin() || ('ownerId' in get(/databases/$(database)/documents/requisicoes/$(requisicaoId)).data && get(/databases/$(database)/documents/requisicoes/$(requisicaoId)).data.ownerId == request.auth.uid))) ||
-          (isAdmin() && 'ownerId' in get(/databases/$(database)/documents/requisicoes/$(requisicaoId)).data && incoming().ownerId == get(/databases/$(database)/documents/requisicoes/$(requisicaoId)).data.ownerId)
+          (incoming().ownerId == request.auth.uid && (isAdmin() || canGlobalRead() || ('ownerId' in get(/databases/$(database)/documents/requisicoes/$(requisicaoId)).data && get(/databases/$(database)/documents/requisicoes/$(requisicaoId)).data.ownerId == request.auth.uid))) ||
+          ((isAdmin() || canGlobalRead()) && 'ownerId' in get(/databases/$(database)/documents/requisicoes/$(requisicaoId)).data && incoming().ownerId == get(/databases/$(database)/documents/requisicoes/$(requisicaoId)).data.ownerId)
         );
       allow update: if isVerified() && isValidId(requisicaoId) &&
         isValidLaudo(incoming()) &&
-        (isAdmin() || existing().ownerId == request.auth.uid) &&
+        hasPerm('editar_laudos_status') &&
+        (isAdmin() || canGlobalRead() || existing().ownerId == request.auth.uid) &&
         incoming().ownerId == existing().ownerId &&
         incoming().requisicao_id == existing().requisicao_id &&
         incoming().created_at == existing().created_at &&
         incoming().updated_at == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'content_type', 'data_url', 'updated_at']);
-      allow delete: if isVerified() && isValidId(requisicaoId) && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow delete: if isVerified() && isValidId(requisicaoId) && (isAdmin() || (hasPerm('editar_laudos_status') && (canGlobalRead() || existing().ownerId == request.auth.uid)));
     }
 
     match /rnc/{rncId} {
-      allow get: if isVerified() && isValidId(rncId) && (resource == null || isAdmin() || existing().ownerId == request.auth.uid);
-      allow list: if isVerified() && (isAdminEmail() || existing().ownerId == request.auth.uid);
+      allow get: if isVerified() && isValidId(rncId) && (resource == null || isAdmin() || canGlobalRead() || (isActiveMember() && existing().ownerId == request.auth.uid));
+      allow list: if isVerified() && (isAdmin() || canGlobalRead() || (isActiveMember() && existing().ownerId == request.auth.uid));
       allow create: if isVerified() && isValidId(rncId) &&
         isValidRnc(incoming()) &&
+        hasPerm('gerenciar_rnc') &&
         incoming().ownerId == request.auth.uid &&
         incoming().created_at == request.time &&
         incoming().updated_at == request.time &&
         exists(/databases/$(database)/documents/requisicoes/$(incoming().requisicao_id)) &&
         get(/databases/$(database)/documents/requisicoes/$(incoming().requisicao_id)).data.status == 'Não Conforme' &&
-        (isAdmin() || ('ownerId' in get(/databases/$(database)/documents/requisicoes/$(incoming().requisicao_id)).data && get(/databases/$(database)/documents/requisicoes/$(incoming().requisicao_id)).data.ownerId == request.auth.uid));
+        (isAdmin() || canGlobalRead() || ('ownerId' in get(/databases/$(database)/documents/requisicoes/$(incoming().requisicao_id)).data && get(/databases/$(database)/documents/requisicoes/$(incoming().requisicao_id)).data.ownerId == request.auth.uid));
       allow update: if isVerified() && isValidId(rncId) &&
         isValidRnc(incoming()) &&
-        (isAdmin() || existing().ownerId == request.auth.uid) &&
+        hasPerm('gerenciar_rnc') &&
+        (isAdmin() || canGlobalRead() || existing().ownerId == request.auth.uid) &&
         incoming().ownerId == existing().ownerId &&
         incoming().requisicao_id == existing().requisicao_id &&
         incoming().numero == existing().numero &&
         incoming().created_at == existing().created_at &&
         incoming().updated_at == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['descricao_nao_conformidade', 'acoes_corretivas', 'updated_at']);
-      allow delete: if isVerified() && isValidId(rncId) && (isAdmin() || existing().ownerId == request.auth.uid);
+      allow delete: if isVerified() && isValidId(rncId) && (isAdmin() || (hasPerm('gerenciar_rnc') && (canGlobalRead() || existing().ownerId == request.auth.uid)));
     }
   }
 }

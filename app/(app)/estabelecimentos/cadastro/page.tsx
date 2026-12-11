@@ -11,10 +11,12 @@ import {
   sanitizeRequiredText,
   sanitizeText,
 } from '@/lib/firebase';
+import Link from 'next/link';
 import { useAuth } from '@/components/FirebaseProvider';
 
 export default function CadastroEstabelecimentoPage() {
-  const { user } = useAuth();
+  const { user, isAdmin, permissions } = useAuth();
+  const canManage = isAdmin || permissions.gerenciar_cadastros;
   const [nome, setNome] = useState('');
   const [cnpjCpf, setCnpjCpf] = useState('');
   const [numeroSim, setNumeroSim] = useState('');
@@ -24,6 +26,25 @@ export default function CadastroEstabelecimentoPage() {
 
   const [loading, setLoading] = useState(false);
   const [message, setMessage] = useState('');
+
+  if (!canManage) {
+    return (
+      <div className="flex justify-center items-center min-h-screen bg-gray-100 p-6">
+        <div className="w-full max-w-lg p-8 bg-white rounded-lg shadow-md text-center space-y-4">
+          <h1 className="text-2xl font-bold text-gray-800">Permissão Necessária</h1>
+          <p className="text-sm text-gray-600">
+            Seu perfil não possui permissão para cadastrar estabelecimentos. Solicite a liberação de &ldquo;Gerenciar cadastros&rdquo; ao administrador.
+          </p>
+          <Link
+            href="/estabelecimentos/gerenciar"
+            className="inline-block px-5 py-2 text-sm font-semibold text-white bg-slate-800 rounded-md hover:bg-slate-700"
+          >
+            Voltar para Cadastros
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();

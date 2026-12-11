@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
-import { db, handleFirestoreError, isUserAdmin, OperationType } from '@/lib/firebase';
+import { db, handleFirestoreError, OperationType } from '@/lib/firebase';
 import { useAuth } from '@/components/FirebaseProvider';
 import GerenciadorEstabelecimentos from './GerenciadorEstabelecimentos';
 
@@ -21,14 +21,15 @@ export type Estabelecimento = {
 };
 
 export default function GerenciarEstabelecimentosPage() {
-  const { user, isAuthReady } = useAuth();
+  const { user, isAuthReady, isAdmin, canGlobalRead, permissions } = useAuth();
   const [estabelecimentos, setEstabelecimentos] = useState<Estabelecimento[]>([]);
   const [loading, setLoading] = useState(true);
+  const canManage = isAdmin || permissions.gerenciar_cadastros;
 
   useEffect(() => {
     if (!isAuthReady || !user) return;
 
-    const q = isUserAdmin(user.email)
+    const q = canGlobalRead
       ? query(collection(db, 'estabelecimentos'))
       : query(collection(db, 'estabelecimentos'), where('ownerId', '==', user.uid));
 
@@ -51,7 +52,7 @@ export default function GerenciarEstabelecimentosPage() {
     );
 
     return () => unsubscribe();
-  }, [isAuthReady, user]);
+  }, [isAuthReady, user, canGlobalRead]);
 
   return (
     <div className="flex justify-center min-h-screen bg-gray-100 py-10">
@@ -60,12 +61,14 @@ export default function GerenciarEstabelecimentosPage() {
           <h1 className="text-3xl font-bold text-gray-800">
             Gerenciar Estabelecimentos
           </h1>
-          <Link
-            href="/estabelecimentos/cadastro"
-            className="px-4 py-2 font-bold text-white bg-blue-600 rounded-md hover:bg-blue-700"
-          >
-            + Novo Estabelecimento
-          </Link>
+          {canManage && (
+            <Link
+              href="/estabelecimentos/cadastro"
+              className="px-4 py-2 font-bold text-white bg-blue-600 rounded-md hover:bg-blue-700"
+            >
+              + Novo Estabelecimento
+            </Link>
+          )}
         </div>
 
         {loading ? (

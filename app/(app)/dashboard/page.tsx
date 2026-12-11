@@ -11,7 +11,7 @@ import {
   Tooltip, Legend
 } from 'recharts';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
-import { db, handleFirestoreError, isUserAdmin, OperationType } from '@/lib/firebase';
+import { db, handleFirestoreError, OperationType } from '@/lib/firebase';
 import { useAuth } from '@/components/FirebaseProvider';
 
 type PieChartData = {
@@ -32,7 +32,7 @@ const COLORS: { [key: string]: string } = {
 };
 
 export default function DashboardPage() {
-  const { user, isAuthReady } = useAuth();
+  const { user, isAuthReady, canGlobalRead } = useAuth();
   const [pieData, setPieData] = useState<PieChartData[]>([]);
   const [barData, setBarData] = useState<BarChartData[]>([]);
   const [loading, setLoading] = useState(true);
@@ -40,7 +40,7 @@ export default function DashboardPage() {
   useEffect(() => {
     if (!isAuthReady || !user) return;
 
-    const reqQuery = isUserAdmin(user.email)
+    const reqQuery = canGlobalRead
       ? query(collection(db, 'requisicoes'))
       : query(collection(db, 'requisicoes'), where('ownerId', '==', user.uid));
 
@@ -86,7 +86,7 @@ export default function DashboardPage() {
     );
 
     return () => unsubscribe();
-  }, [isAuthReady, user]);
+  }, [isAuthReady, user, canGlobalRead]);
 
   return (
     <div className="flex justify-center min-h-screen bg-gray-100 py-10">

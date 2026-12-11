@@ -33,9 +33,156 @@ export const auth = getAuth(app);
 
 export const ADMIN_EMAIL = 'sim.agricultura.camaqua.rs@gmail.com';
 export const FIRESTORE_UPGRADE_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`;
+export const FIREBASE_AUTH_PROVIDERS_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/providers`;
+
+export type UserRole =
+  | 'admin'
+  | 'servidor'
+  | 'user'
+  | 'visualizador'
+  | 'pendente'
+  | 'bloqueado';
+
+export interface UserPermissions {
+  ver_todos_registros: boolean;
+  criar_requisicoes: boolean;
+  editar_laudos_status: boolean;
+  gerenciar_cadastros: boolean;
+  gerenciar_rnc: boolean;
+  importar_dados: boolean;
+}
+
+export interface UserProfile {
+  uid: string;
+  email: string;
+  displayName?: string | null;
+  photoURL?: string | null;
+  authProvider?: string | null;
+  role: UserRole;
+  ativo?: boolean;
+  permissoes?: Partial<UserPermissions> | null;
+  aprovado_por?: string | null;
+  aprovado_em?: unknown;
+  created_at?: unknown;
+  updated_at?: unknown;
+  last_login_at?: unknown;
+}
+
+export const DEFAULT_ADMIN_PERMISSIONS: UserPermissions = {
+  ver_todos_registros: true,
+  criar_requisicoes: true,
+  editar_laudos_status: true,
+  gerenciar_cadastros: true,
+  gerenciar_rnc: true,
+  importar_dados: true,
+};
+
+export const DEFAULT_SERVIDOR_PERMISSIONS: UserPermissions = {
+  ver_todos_registros: true,
+  criar_requisicoes: true,
+  editar_laudos_status: true,
+  gerenciar_cadastros: true,
+  gerenciar_rnc: true,
+  importar_dados: false,
+};
+
+export const DEFAULT_VISUALIZADOR_PERMISSIONS: UserPermissions = {
+  ver_todos_registros: true,
+  criar_requisicoes: false,
+  editar_laudos_status: false,
+  gerenciar_cadastros: false,
+  gerenciar_rnc: false,
+  importar_dados: false,
+};
+
+export const EMPTY_PERMISSIONS: UserPermissions = {
+  ver_todos_registros: false,
+  criar_requisicoes: false,
+  editar_laudos_status: false,
+  gerenciar_cadastros: false,
+  gerenciar_rnc: false,
+  importar_dados: false,
+};
+
+export const ROLE_LABELS: Record<UserRole, string> = {
+  admin: 'Administrador',
+  servidor: 'Servidor / Fiscal',
+  user: 'Operador (Legado)',
+  visualizador: 'Somente Leitura',
+  pendente: 'Aguardando Aprovação',
+  bloqueado: 'Bloqueado',
+};
 
 export function isUserAdmin(email?: string | null): boolean {
   return (email || '').toLowerCase() === ADMIN_EMAIL;
+}
+
+export function resolveEffectivePermissions(
+  email?: string | null,
+  profile?: UserProfile | null
+): UserPermissions {
+  if (isUserAdmin(email) || profile?.role === 'admin') {
+    return { ...DEFAULT_ADMIN_PERMISSIONS };
+  }
+  if (!profile || profile.role === 'pendente' || profile.role === 'bloqueado' || profile.ativo === false) {
+    return { ...EMPTY_PERMISSIONS };
+  }
+  if (profile.role === 'visualizador') {
+    return {
+      ...EMPTY_PERMISSIONS,
+      ver_todos_registros: Boolean(profile.permissoes?.ver_todos_registros ?? true),
+    };
+  }
+  if (!profile.permissoes) {
+    // Legacy role === 'user' without explicit map
+    return {
+      ver_todos_registros: false,
+      criar_requisicoes: true,
+      editar_laudos_status: true,
+      gerenciar_cadastros: true,
+      gerenciar_rnc: true,
+      importar_dados: false,
+    };
+  }
+  return {
+    ver_todos_registros: Boolean(profile.permissoes.ver_todos_registros),
+    criar_requisicoes: Boolean(profile.permissoes.criar_requisicoes),
+    editar_laudos_status: Boolean(profile.permissoes.editar_laudos_status),
+    gerenciar_cadastros: Boolean(profile.permissoes.gerenciar_cadastros),
+    gerenciar_rnc: Boolean(profile.permissoes.gerenciar_rnc),
+    importar_dados: Boolean(profile.permissoes.importar_dados),
+  };
+}
+
+export function getFriendlyAuthErrorMessage(error: unknown): string {
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const msg = error instanceof Error ? error.message : String(error || '');
+
+  switch (code) {
+    case 'auth/operation-not-allowed':
+      return 'O login por E-mail e Senha ainda não foi ativado no Firebase Console. Peça ao administrador para habilitar "E-mail/senha" em Authentication → Sign-in method.';
+    case 'auth/invalid-credential':
+    case 'auth/wrong-password':
+    case 'auth/user-not-found':
+      return 'E-mail ou senha inválidos. Verifique os dados informados.';
+    case 'auth/email-already-in-use':
+      return 'Este e-mail já está cadastrado. Tente entrar com sua senha ou use "Esqueci minha senha".';
+    case 'auth/weak-password':
+      return 'A senha deve ter pelo menos 6 caracteres.';
+    case 'auth/invalid-email':
+      return 'O endereço de e-mail informado não é válido.';
+    case 'auth/too-many-requests':
+      return 'Muitas tentativas seguidas. Aguarde alguns minutos antes de tentar novamente.';
+    case 'auth/user-disabled':
+      return 'Esta conta foi desativada no sistema de autenticação.';
+    case 'auth/popup-closed-by-user':
+      return 'A janela de login foi fechada antes de concluir a autenticação.';
+    default:
+      return msg || 'Não foi possível concluir a autenticação.';
+  }
 }
 
 export function isQuotaExceededError(error: unknown): boolean {
@@ -176,6 +323,8 @@ export async function ensureUserProfile(user: User | null): Promise<EnsureUserPr
       }
       const safeDisplayName = sanitizeText(user.displayName, 200);
       const safePhotoURL = sanitizeText(user.photoURL, 1000);
+      const safeProvider = sanitizeText(user.providerData?.[0]?.providerId || 'password', 50);
+      const adminByEmail = isUserAdmin(safeEmail);
 
       const snap = await getDoc(userRef);
       if (!snap.exists()) {
@@ -186,7 +335,10 @@ export async function ensureUserProfile(user: User | null): Promise<EnsureUserPr
             email: safeEmail,
             displayName: safeDisplayName,
             photoURL: safePhotoURL,
-            role: 'user',
+            authProvider: safeProvider,
+            role: adminByEmail ? 'admin' : 'pendente',
+            ativo: adminByEmail,
+            permissoes: adminByEmail ? DEFAULT_ADMIN_PERMISSIONS : null,
             created_at: serverTimestamp(),
             updated_at: serverTimestamp(),
             last_login_at: serverTimestamp(),
@@ -198,23 +350,32 @@ export async function ensureUserProfile(user: User | null): Promise<EnsureUserPr
       }
 
       const existingData = snap.data();
+      const needsAdminUpgrade =
+        adminByEmail &&
+        (existingData.role !== 'admin' || existingData.ativo !== true || !existingData.permissoes);
+
       const needsSync =
+        needsAdminUpgrade ||
         existingData.email !== safeEmail ||
         (existingData.displayName ?? null) !== safeDisplayName ||
-        (existingData.photoURL ?? null) !== safePhotoURL;
+        (existingData.photoURL ?? null) !== safePhotoURL ||
+        (existingData.authProvider ?? null) !== safeProvider;
 
       if (needsSync) {
-        await setDoc(
-          userRef,
-          {
-            email: safeEmail,
-            displayName: safeDisplayName,
-            photoURL: safePhotoURL,
-            updated_at: serverTimestamp(),
-            last_login_at: serverTimestamp(),
-          },
-          { merge: true }
-        );
+        const patch: Record<string, unknown> = {
+          email: safeEmail,
+          displayName: safeDisplayName,
+          photoURL: safePhotoURL,
+          authProvider: safeProvider,
+          updated_at: serverTimestamp(),
+          last_login_at: serverTimestamp(),
+        };
+        if (needsAdminUpgrade) {
+          patch.role = 'admin';
+          patch.ativo = true;
+          patch.permissoes = DEFAULT_ADMIN_PERMISSIONS;
+        }
+        await setDoc(userRef, patch, { merge: true });
       }
 
       ensuredUserProfiles.add(user.uid);

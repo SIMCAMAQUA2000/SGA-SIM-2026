@@ -15,6 +15,14 @@
           "format": "email",
           "maxLength": 200
         },
+        "displayName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "updated_by": {
+          "type": "string",
+          "maxLength": 200
+        },
         "created_at": {
           "type": "string",
           "format": "date-time"
@@ -24,7 +32,7 @@
     },
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Perfil do usuário autenticado vinculado aos contadores e documentos do sistema.",
+      "description": "Perfil, papel (RBAC) e permissões granulares do usuário autenticado.",
       "type": "object",
       "properties": {
         "uid": {
@@ -47,10 +55,29 @@
           "type": "string",
           "maxLength": 1000
         },
+        "authProvider": {
+          "type": "string",
+          "maxLength": 50
+        },
         "role": {
           "type": "string",
-          "enum": ["user"],
-          "maxLength": 20
+          "enum": ["admin", "servidor", "user", "visualizador", "pendente", "bloqueado"],
+          "maxLength": 30
+        },
+        "ativo": {
+          "type": "boolean"
+        },
+        "permissoes": {
+          "type": "object",
+          "description": "Mapa de permissões granulares por módulo (ver_todos_registros, criar_requisicoes, editar_laudos_status, gerenciar_cadastros, gerenciar_rnc, importar_dados)."
+        },
+        "aprovado_por": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "aprovado_em": {
+          "type": "string",
+          "format": "date-time"
         },
         "created_at": {
           "type": "string",
@@ -66,6 +93,57 @@
         }
       },
       "required": ["uid", "email", "role", "created_at", "updated_at"]
+    },
+    "AuditoriaSeguranca": {
+      "title": "AuditoriaSeguranca",
+      "description": "Registro imutável de alterações de papéis, aprovações, bloqueios e permissões de acesso.",
+      "type": "object",
+      "properties": {
+        "ator_uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ator_email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "alvo_uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "alvo_email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "acao": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "detalhes": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "role_anterior": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "role_novo": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ator_uid", "ator_email", "alvo_uid", "alvo_email", "acao", "created_at"]
     },
     "Counter": {
       "title": "Counter",
@@ -422,7 +500,11 @@
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Perfil do usuário autenticado (documento pai para subcoleções como counters)."
+      "description": "Perfil, papel (RBAC) e permissões granulares do usuário autenticado."
+    },
+    "/auditoria_seguranca/{logId}": {
+      "schema": { "$ref": "#/entities/AuditoriaSeguranca" },
+      "description": "Trilha de auditoria imutável de alterações de segurança e permissões."
     },
     "/users/{userId}/counters/{counterName}": {
       "schema": { "$ref": "#/entities/Counter" },

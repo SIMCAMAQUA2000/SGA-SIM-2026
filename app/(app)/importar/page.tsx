@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/components/FirebaseProvider';
-import { ADMIN_EMAIL, isUserAdmin } from '@/lib/firebase';
+import { ADMIN_EMAIL } from '@/lib/firebase';
 import {
   detectTableKeyFromFileName,
   fetchAllFromSupabaseWithNotice,
@@ -70,7 +70,7 @@ function StatsRow({ label, stats }: { label: string; stats: TableMigrationStats 
 }
 
 export default function ImportarSupabasePage() {
-  const { user, isAuthReady } = useAuth();
+  const { user, isAuthReady, isAdmin, permissions } = useAuth();
 
   const [mode, setMode] = useState<ImportMode>('api');
   const [supabaseUrl, setSupabaseUrl] = useState('');
@@ -94,7 +94,7 @@ export default function ImportarSupabasePage() {
     dataset.requisicoes.length +
     dataset.rnc.length;
 
-  const isAdmin = isUserAdmin(user?.email);
+  const canImport = isAdmin || permissions.importar_dados;
 
   const handleFetchFromSupabase = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -244,6 +244,7 @@ export default function ImportarSupabasePage() {
       const result = await importDatasetToFirestore(dataset, user.uid, user.email, {
         overwriteExisting,
         emailVerified: user.emailVerified,
+        isAdminOverride: isAdmin,
         onProgress: (msg) => setProgressMsg(msg),
       });
       setReport(result);
@@ -298,7 +299,7 @@ export default function ImportarSupabasePage() {
         {user && (
           <div
             className={`border rounded-md p-4 text-sm space-y-1 ${
-              isAdmin
+              canImport
                 ? 'bg-emerald-50 border-emerald-200 text-emerald-900'
                 : 'bg-amber-50 border-amber-200 text-amber-900'
             }`}
@@ -306,12 +307,12 @@ export default function ImportarSupabasePage() {
             <p className="font-semibold">
               Sessão ativa: {user.email}{' '}
               <span className="font-normal">
-                ({isAdmin ? 'Administrador' : 'Usuário padrão'})
+                ({isAdmin ? 'Administrador' : canImport ? 'Importação liberada' : 'Sem permissão de importação'})
               </span>
             </p>
-            {!isAdmin && (
+            {!canImport && (
               <p className="text-xs">
-                Atenção: você não está conectado com a conta de administrador ({ADMIN_EMAIL}). Se algum registro já existir no Firebase em outra conta ou com status finalizado, entre como administrador para importá-lo sem bloqueios de permissão.
+                Seu perfil atual não possui permissão para importar dados em lote. Solicite ao administrador ({ADMIN_EMAIL}) a habilitação de &ldquo;Importar dados&rdquo; no Painel de Segurança.
               </p>
             )}
           </div>
@@ -499,7 +500,7 @@ export default function ImportarSupabasePage() {
             <button
               type="button"
               onClick={handleImportToFirebase}
-              disabled={importing || fetching || totalLoaded === 0}
+              disabled={importing || fetching || totalLoaded === 0 || !canImport}
               className="px-6 py-3 font-bold text-white bg-green-600 rounded-md hover:bg-green-700 disabled:bg-gray-400"
             >
               {importing

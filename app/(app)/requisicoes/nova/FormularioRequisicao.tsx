@@ -22,7 +22,6 @@ import {
   getUtf8ByteLength,
   handleFirestoreError,
   isQuotaExceededError,
-  isUserAdmin,
   OperationType,
   sanitizeRequiredText,
   sanitizeText,
@@ -83,7 +82,7 @@ const defaultParametrosState = Object.keys(allParametroKeys).reduce((acc, key) =
 }, {} as { [key: string]: boolean });
 
 export default function FormularioRequisicao({ estabelecimentos }: FormularioProps) {
-  const { user, isAuthReady } = useAuth();
+  const { user, isAuthReady, canGlobalRead } = useAuth();
 
   const [tipoAnalise, setTipoAnalise] = useState('');
   const [selectedEstabelecimentoId, setSelectedEstabelecimentoId] = useState('');
@@ -123,7 +122,7 @@ export default function FormularioRequisicao({ estabelecimentos }: FormularioPro
       if (!isAuthReady || !user) return;
       if (tipoAnalise === 'PRODUTO' && selectedEstabelecimentoId) {
         try {
-          const q = isUserAdmin(user.email)
+          const q = canGlobalRead
             ? query(
                 collection(db, 'produtos'),
                 where('estabelecimento_id', '==', selectedEstabelecimentoId),
@@ -166,7 +165,7 @@ export default function FormularioRequisicao({ estabelecimentos }: FormularioPro
     return () => {
       active = false;
     };
-  }, [isAuthReady, user, tipoAnalise, selectedEstabelecimentoId]);
+  }, [isAuthReady, user, tipoAnalise, selectedEstabelecimentoId, canGlobalRead]);
 
   useEffect(() => {
     let active = true;

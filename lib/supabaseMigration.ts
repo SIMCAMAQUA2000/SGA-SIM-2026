@@ -440,6 +440,7 @@ export async function importDatasetToFirestore(
   options: {
     overwriteExisting: boolean;
     emailVerified?: boolean;
+    isAdminOverride?: boolean;
     onProgress?: (msg: string) => void;
   }
 ): Promise<MigrationReport> {
@@ -449,7 +450,7 @@ export async function importDatasetToFirestore(
     );
   }
 
-  const admin = isUserAdmin(userEmail);
+  const admin = Boolean(options.isAdminOverride) || isUserAdmin(userEmail);
   const warnings: string[] = [];
 
   const report: MigrationReport = {

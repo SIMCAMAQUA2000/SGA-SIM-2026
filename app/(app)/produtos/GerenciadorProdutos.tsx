@@ -17,7 +17,6 @@ import {
 import {
   db,
   handleFirestoreError,
-  isUserAdmin,
   OperationType,
   sanitizeRequiredText,
 } from '@/lib/firebase';
@@ -83,7 +82,8 @@ interface GerenciadorProdutosProps {
 }
 
 export default function GerenciadorProdutos({ estabelecimentos }: GerenciadorProdutosProps) {
-  const { user, isAuthReady } = useAuth();
+  const { user, isAuthReady, isAdmin, canGlobalRead, permissions } = useAuth();
+  const canManage = isAdmin || permissions.gerenciar_cadastros;
   const [selectedEstabelecimento, setSelectedEstabelecimento] = useState<string>('');
   const [produtos, setProdutos] = useState<Produto[]>([]);
   const [loadingProdutos, setLoadingProdutos] = useState<boolean>(false);
@@ -107,7 +107,7 @@ export default function GerenciadorProdutos({ estabelecimentos }: GerenciadorPro
   useEffect(() => {
     if (!isAuthReady || !user || !selectedEstabelecimento) return;
 
-    const q = isUserAdmin(user.email)
+    const q = canGlobalRead
       ? query(collection(db, 'produtos'), where('estabelecimento_id', '==', selectedEstabelecimento))
       : query(collection(db, 'produtos'), where('ownerId', '==', user.uid));
 
@@ -131,7 +131,7 @@ export default function GerenciadorProdutos({ estabelecimentos }: GerenciadorPro
     );
 
     return () => unsubscribe();
-  }, [isAuthReady, user, selectedEstabelecimento]);
+  }, [isAuthReady, user, selectedEstabelecimento, canGlobalRead]);
 
   const handleAddProduto = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -307,26 +307,30 @@ export default function GerenciadorProdutos({ estabelecimentos }: GerenciadorPro
             {produtos.map((prod) => (
               <li key={prod.id} className="flex justify-between items-center p-3 bg-gray-50 rounded-md">
                 <span className="font-mono text-gray-600">{prod.numero_registro} - {prod.nome}</span>
-                <div className="flex space-x-2">
-                  <button
-                    onClick={() => handleOpenParamsModal(prod)}
-                    className="px-3 py-1 text-sm text-white bg-cyan-600 rounded-md hover:bg-cyan-700"
-                  >
-                    Parâmetros
-                  </button>
-                  <button
-                    onClick={() => handleOpenEditModal(prod)}
-                    className="px-3 py-1 text-sm text-white bg-blue-500 rounded-md hover:bg-blue-600"
-                  >
-                    Editar
-                  </button>
-                  <button
-                    onClick={() => handleDeleteProduto(prod.id, prod.nome)}
-                    className="px-3 py-1 text-sm text-white bg-red-500 rounded-md hover:bg-red-600"
-                  >
-                    Excluir
-                  </button>
-                </div>
+                {canManage ? (
+                  <div className="flex space-x-2">
+                    <button
+                      onClick={() => handleOpenParamsModal(prod)}
+                      className="px-3 py-1 text-sm text-white bg-cyan-600 rounded-md hover:bg-cyan-700"
+                    >
+                      Parâmetros
+                    </button>
+                    <button
+                      onClick={() => handleOpenEditModal(prod)}
+                      className="px-3 py-1 text-sm text-white bg-blue-500 rounded-md hover:bg-blue-600"
+                    >
+                      Editar
+                    </button>
+                    <button
+                      onClick={() => handleDeleteProduto(prod.id, prod.nome)}
+                      className="px-3 py-1 text-sm text-white bg-red-500 rounded-md hover:bg-red-600"
+                    >
+                      Excluir
+                    </button>
+                  </div>
+                ) : (
+                  <span className="text-xs text-gray-500">Somente visualização</span>
+                )}
               </li>
             ))}
           </ul>
@@ -335,41 +339,43 @@ export default function GerenciadorProdutos({ estabelecimentos }: GerenciadorPro
         )}
       </div>
 
-      <div className="p-4 border rounded-md">
-        <h2 className="text-xl font-semibold mb-4 text-gray-800">Adicionar Novo Produto</h2>
-        <form onSubmit={handleAddProduto} className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <input
-              type="text"
-              maxLength={50}
-              placeholder="Nº de Registro (Ex: 001)"
-              value={novoRegistro}
-              onChange={(e) => setNovoRegistro(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm text-gray-800"
-              required
-            />
-            <input
-              type="text"
-              maxLength={200}
-              placeholder="Nome do Produto"
-              value={novoNome}
-              onChange={(e) => setNovoNome(e.target.value)}
-              className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm md:col-span-2 text-gray-800"
-              required
-            />
-          </div>
-          <div className="flex justify-end">
-            <button
-              type="submit"
-              disabled={submitting || !selectedEstabelecimento}
-              className="px-6 py-2 font-bold text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:bg-gray-400"
-            >
-              {submitting ? 'Adicionando...' : 'Adicionar Produto'}
-            </button>
-          </div>
-        </form>
-        {message && <p className="text-center text-sm text-gray-600 mt-4">{message}</p>}
-      </div>
+      {canManage && (
+        <div className="p-4 border rounded-md">
+          <h2 className="text-xl font-semibold mb-4 text-gray-800">Adicionar Novo Produto</h2>
+          <form onSubmit={handleAddProduto} className="space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <input
+                type="text"
+                maxLength={50}
+                placeholder="Nº de Registro (Ex: 001)"
+                value={novoRegistro}
+                onChange={(e) => setNovoRegistro(e.target.value)}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm text-gray-800"
+                required
+              />
+              <input
+                type="text"
+                maxLength={200}
+                placeholder="Nome do Produto"
+                value={novoNome}
+                onChange={(e) => setNovoNome(e.target.value)}
+                className="w-full px-3 py-2 border border-gray-300 rounded-md shadow-sm md:col-span-2 text-gray-800"
+                required
+              />
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="submit"
+                disabled={submitting || !selectedEstabelecimento}
+                className="px-6 py-2 font-bold text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:bg-gray-400"
+              >
+                {submitting ? 'Adicionando...' : 'Adicionar Produto'}
+              </button>
+            </div>
+          </form>
+          {message && <p className="text-center text-sm text-gray-600 mt-4">{message}</p>}
+        </div>
+      )}
 
       {isParamsModalOpen && currentParamsProduct && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black bg-opacity-50">

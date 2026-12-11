@@ -4,7 +4,7 @@
 
 import { useEffect, useState } from 'react';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
-import { db, handleFirestoreError, isUserAdmin, OperationType } from '@/lib/firebase';
+import { db, handleFirestoreError, OperationType } from '@/lib/firebase';
 import { useAuth } from '@/components/FirebaseProvider';
 import GerenciadorProdutos from './GerenciadorProdutos';
 
@@ -14,14 +14,14 @@ export type Estabelecimento = {
 };
 
 export default function ProdutosPage() {
-  const { user, isAuthReady } = useAuth();
+  const { user, isAuthReady, canGlobalRead } = useAuth();
   const [estabelecimentos, setEstabelecimentos] = useState<Estabelecimento[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     if (!isAuthReady || !user) return;
 
-    const q = isUserAdmin(user.email)
+    const q = canGlobalRead
       ? query(collection(db, 'estabelecimentos'))
       : query(collection(db, 'estabelecimentos'), where('ownerId', '==', user.uid));
 
@@ -44,7 +44,7 @@ export default function ProdutosPage() {
     );
 
     return () => unsubscribe();
-  }, [isAuthReady, user]);
+  }, [isAuthReady, user, canGlobalRead]);
 
   return (
     <div className="flex justify-center min-h-screen bg-gray-100 py-10">

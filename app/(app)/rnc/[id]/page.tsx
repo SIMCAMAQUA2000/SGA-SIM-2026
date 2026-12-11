@@ -52,7 +52,8 @@ interface RequisicaoRefDoc {
 export default function RNCPage() {
   const params = useParams();
   const id = params.id as string;
-  const { user, isAuthReady } = useAuth();
+  const { user, isAuthReady, isAdmin, permissions } = useAuth();
+  const canManageRnc = isAdmin || permissions.gerenciar_rnc;
 
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -171,13 +172,15 @@ export default function RNCPage() {
               RNC Nº {rncNumero} <span className="text-gray-500 text-lg">(Ref. Requisição {reqNumero})</span>
             </h1>
             <div className="flex items-center space-x-4">
-              <button
-                onClick={handleSave}
-                disabled={saving}
-                className="px-4 py-2 text-sm font-bold text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:bg-gray-400"
-              >
-                {saving ? 'Salvando...' : 'Salvar'}
-              </button>
+              {canManageRnc && (
+                <button
+                  onClick={handleSave}
+                  disabled={saving}
+                  className="px-4 py-2 text-sm font-bold text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:bg-gray-400"
+                >
+                  {saving ? 'Salvando...' : 'Salvar'}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handlePrint}
@@ -208,9 +211,10 @@ export default function RNCPage() {
                 <textarea
                   maxLength={10000}
                   value={descricao}
+                  disabled={!canManageRnc}
                   onChange={(e) => setDescricao(e.target.value)}
                   rows={6}
-                  className="w-full p-3 border border-gray-300 rounded-md focus:ring-blue-500 focus:border-blue-500 text-gray-900 bg-white"
+                  className="w-full p-3 border border-gray-300 rounded-md focus:ring-blue-500 focus:border-blue-500 text-gray-900 bg-white disabled:bg-gray-100"
                   placeholder="Descreva detalhadamente qual foi o problema encontrado na análise..."
                 />
               </div>
@@ -221,9 +225,10 @@ export default function RNCPage() {
                 <textarea
                   maxLength={10000}
                   value={acoes}
+                  disabled={!canManageRnc}
                   onChange={(e) => setAcoes(e.target.value)}
                   rows={6}
-                  className="w-full p-3 border border-gray-300 rounded-md focus:ring-blue-500 focus:border-blue-500 text-gray-900 bg-white"
+                  className="w-full p-3 border border-gray-300 rounded-md focus:ring-blue-500 focus:border-blue-500 text-gray-900 bg-white disabled:bg-gray-100"
                   placeholder="Quais medidas devem ser tomadas pelo estabelecimento para corrigir e evitar que o problema se repita?"
                 />
               </div>

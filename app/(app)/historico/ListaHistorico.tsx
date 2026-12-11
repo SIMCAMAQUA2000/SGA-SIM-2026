@@ -20,7 +20,6 @@ import {
   fileToDataUrl,
   formatFirestoreDate,
   handleFirestoreError,
-  isUserAdmin,
   OperationType,
   sanitizeText,
 } from '@/lib/firebase';
@@ -49,7 +48,8 @@ const statusStyles: { [key: string]: string } = {
 const MAX_LAUDO_BYTES = 650 * 1024;
 
 export default function ListaHistorico() {
-  const { user, isAuthReady } = useAuth();
+  const { user, isAuthReady, isAdmin, canGlobalRead, permissions } = useAuth();
+  const canEditLaudo = isAdmin || permissions.editar_laudos_status;
   const [todasRequisicoes, setTodasRequisicoes] = useState<RequisicaoCompleta[]>([]);
   const [loading, setLoading] = useState(true);
   const [message, setMessage] = useState('');
@@ -67,7 +67,7 @@ export default function ListaHistorico() {
   useEffect(() => {
     if (!isAuthReady || !user) return;
 
-    const q = isUserAdmin(user.email)
+    const q = canGlobalRead
       ? query(collection(db, 'requisicoes'))
       : query(collection(db, 'requisicoes'), where('ownerId', '==', user.uid));
 
@@ -90,7 +90,7 @@ export default function ListaHistorico() {
     );
 
     return () => unsubscribe();
-  }, [isAuthReady, user]);
+  }, [isAuthReady, user, canGlobalRead]);
 
   const requisicoes = useMemo(() => {
     const term = searchTerm.trim().toLowerCase();
@@ -203,7 +203,7 @@ export default function ListaHistorico() {
       }
 
       const isTerminalLocked =
-        !isUserAdmin(user.email) &&
+        !isAdmin &&
         (currentRequisicao.status === 'Conforme' || currentRequisicao.status === 'Não Conforme');
 
       await updateDoc(doc(db, 'requisicoes', currentRequisicao.id), {
@@ -229,7 +229,7 @@ export default function ListaHistorico() {
 
   const canChangeStatus =
     !currentRequisicao ||
-    isUserAdmin(user?.email) ||
+    isAdmin ||
     currentRequisicao.status === 'Pendente';
 
   return (
@@ -307,18 +307,22 @@ export default function ListaHistorico() {
                       <Link href={`/historico/${req.id}`} className="px-3 py-1 text-sm text-white bg-blue-500 rounded-md hover:bg-blue-600">
                         Ver
                       </Link>
-                      <button
-                        onClick={() => handleOpenModal(req)}
-                        className="px-3 py-1 text-sm text-white bg-green-600 rounded-md hover:bg-green-700"
-                      >
-                        Laudo
-                      </button>
-                      <button
-                        onClick={() => handleDelete(req)}
-                        className="px-3 py-1 text-sm text-white bg-red-500 rounded-md hover:bg-red-600"
-                      >
-                        Excluir
-                      </button>
+                      {canEditLaudo && (
+                        <button
+                          onClick={() => handleOpenModal(req)}
+                          className="px-3 py-1 text-sm text-white bg-green-600 rounded-md hover:bg-green-700"
+                        >
+                          Laudo
+                        </button>
+                      )}
+                      {(isAdmin || (permissions.criar_requisicoes && req.ownerId === user?.uid)) && (
+                        <button
+                          onClick={() => handleDelete(req)}
+                          className="px-3 py-1 text-sm text-white bg-red-500 rounded-md hover:bg-red-600"
+                        >
+                          Excluir
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>

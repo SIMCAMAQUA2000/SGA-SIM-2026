@@ -24,7 +24,8 @@ const defaultState = Object.keys(TODOS_PARAMETROS).reduce((acc, k) => {
 }, {} as { [key: string]: boolean });
 
 export default function GerenciadorParametrosAgua() {
-  const { user, isAuthReady } = useAuth();
+  const { user, isAuthReady, isAdmin, userProfile } = useAuth();
+  const canEditWater = isAdmin || (userProfile?.role !== 'visualizador' && userProfile?.role !== 'pendente' && userProfile?.role !== 'bloqueado');
   const [parametros, setParametros] = useState<{ [key: string]: boolean }>(defaultState);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -111,9 +112,10 @@ export default function GerenciadorParametrosAgua() {
               <label key={key} className="flex items-center space-x-3">
                 <input
                   type="checkbox"
+                  disabled={!canEditWater}
                   checked={Boolean(parametros[key])}
                   onChange={() => toggle(key)}
-                  className="rounded text-blue-600"
+                  className="rounded text-blue-600 disabled:opacity-60"
                 />
                 <span className="text-gray-800">
                   {TODOS_PARAMETROS[key].nome}{' '}
@@ -123,13 +125,17 @@ export default function GerenciadorParametrosAgua() {
             ))}
           </div>
           <div className="mt-6 flex items-center space-x-4">
-            <button
-              onClick={handleSave}
-              disabled={saving}
-              className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:bg-gray-400"
-            >
-              {saving ? 'Salvando...' : 'Salvar'}
-            </button>
+            {canEditWater ? (
+              <button
+                onClick={handleSave}
+                disabled={saving}
+                className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:bg-gray-400"
+              >
+                {saving ? 'Salvando...' : 'Salvar'}
+              </button>
+            ) : (
+              <span className="text-xs text-gray-500">Modo somente leitura — alterações desabilitadas para este perfil.</span>
+            )}
             {message && <span className="text-sm text-gray-700">{message}</span>}
           </div>
         </div>

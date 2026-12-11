@@ -12,6 +12,7 @@ import {
   sanitizeText,
 } from '@/lib/firebase';
 import type { Estabelecimento } from './page';
+import { useAuth } from '@/components/FirebaseProvider';
 import GerenciadorProdutos from '../../produtos/GerenciadorProdutos';
 import GerenciadorParametrosAgua from '../../produtos/GerenciadorParametrosAgua';
 
@@ -20,6 +21,8 @@ interface GerenciadorProps {
 }
 
 export default function GerenciadorEstabelecimentos({ estabelecimentosIniciais }: GerenciadorProps) {
+  const { isAdmin, permissions } = useAuth();
+  const canManage = isAdmin || permissions.gerenciar_cadastros;
   const estabelecimentos = estabelecimentosIniciais;
   const [message, setMessage] = useState('');
   const [activeTab, setActiveTab] = useState<'estabelecimentos' | 'produtos' | 'parametros'>('estabelecimentos');
@@ -152,20 +155,24 @@ export default function GerenciadorEstabelecimentos({ estabelecimentosIniciais }
                   <td className="py-3 px-4 text-gray-800">{est.nome}</td>
                   <td className="py-3 px-4 text-gray-800">{est.numero_sim}</td>
                   <td className="py-3 px-4">
-                    <div className="flex space-x-2">
-                      <button
-                        onClick={() => handleOpenEditModal(est)}
-                        className="px-3 py-1 text-sm text-white bg-blue-500 rounded-md hover:bg-blue-600"
-                      >
-                        Editar
-                      </button>
-                      <button
-                        onClick={() => handleDelete(est.id, est.nome)}
-                        className="px-3 py-1 text-sm text-white bg-red-500 rounded-md hover:bg-red-600"
-                      >
-                        Excluir
-                      </button>
-                    </div>
+                    {canManage ? (
+                      <div className="flex space-x-2">
+                        <button
+                          onClick={() => handleOpenEditModal(est)}
+                          className="px-3 py-1 text-sm text-white bg-blue-500 rounded-md hover:bg-blue-600"
+                        >
+                          Editar
+                        </button>
+                        <button
+                          onClick={() => handleDelete(est.id, est.nome)}
+                          className="px-3 py-1 text-sm text-white bg-red-500 rounded-md hover:bg-red-600"
+                        >
+                          Excluir
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="text-xs text-gray-500">Somente visualização</span>
+                    )}
                   </td>
                 </tr>
               ))

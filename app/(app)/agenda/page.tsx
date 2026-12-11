@@ -6,7 +6,7 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
-import { db, handleFirestoreError, isUserAdmin, OperationType } from '@/lib/firebase';
+import { db, handleFirestoreError, OperationType } from '@/lib/firebase';
 import { useAuth } from '@/components/FirebaseProvider';
 
 import FullCalendar from '@fullcalendar/react';
@@ -25,14 +25,15 @@ type CalendarEvent = {
 
 export default function AgendaPage() {
   const router = useRouter();
-  const { user, isAuthReady } = useAuth();
+  const { user, isAuthReady, isAdmin, canGlobalRead, permissions } = useAuth();
   const [events, setEvents] = useState<CalendarEvent[]>([]);
   const [loading, setLoading] = useState(true);
+  const canCreateReq = isAdmin || permissions.criar_requisicoes;
 
   useEffect(() => {
     if (!isAuthReady || !user) return;
 
-    const reqQuery = isUserAdmin(user.email)
+    const reqQuery = canGlobalRead
       ? query(collection(db, 'requisicoes'))
       : query(collection(db, 'requisicoes'), where('ownerId', '==', user.uid));
 
@@ -71,7 +72,7 @@ export default function AgendaPage() {
     );
 
     return () => unsubscribe();
-  }, [isAuthReady, user]);
+  }, [isAuthReady, user, canGlobalRead]);
 
   const handleEventClick = (clickInfo: { jsEvent: MouseEvent; event: { url?: string } }) => {
     clickInfo.jsEvent.preventDefault();
@@ -93,9 +94,11 @@ export default function AgendaPage() {
             <Link href="/historico" className="px-6 py-2 font-bold text-gray-700 bg-gray-200 rounded-md hover:bg-gray-300">
               Ver Histórico
             </Link>
-            <Link href="/requisicoes/nova" className="px-6 py-2 font-bold text-white bg-blue-600 rounded-md hover:bg-blue-700">
-              + Novo Agendamento
-            </Link>
+            {canCreateReq && (
+              <Link href="/requisicoes/nova" className="px-6 py-2 font-bold text-white bg-blue-600 rounded-md hover:bg-blue-700">
+                + Novo Agendamento
+              </Link>
+            )}
           </div>
         </div>
 

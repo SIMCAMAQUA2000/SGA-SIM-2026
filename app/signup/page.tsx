@@ -30,7 +30,7 @@ export default function SignUpPage() {
           Acesso ao SGA-SIM
         </h2>
         <p className="text-sm text-gray-600">
-          O acesso ao sistema é realizado diretamente com sua conta Google autorizada.
+          Entre com sua conta Google autorizada ou crie uma conta com e-mail e senha sem precisar do Google.
         </p>
 
         <button
@@ -42,6 +42,13 @@ export default function SignUpPage() {
           <FcGoogle className="w-6 h-6" />
           <span>Continuar com Google</span>
         </button>
+
+        <Link
+          href="/login"
+          className="block w-full px-4 py-3 text-base font-medium text-white bg-slate-800 rounded-md hover:bg-slate-700"
+        >
+          Cadastrar ou Entrar com E-mail e Senha
+        </Link>
 
         <p className="text-sm text-gray-600">
           Já possui acesso?{' '}
