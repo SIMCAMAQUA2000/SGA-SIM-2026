@@ -421,6 +421,18 @@
           "type": "string",
           "maxLength": 500
         },
+        "drive_req_pdf_id": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "drive_req_pdf_url": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "drive_req_pdf_nome": {
+          "type": "string",
+          "maxLength": 255
+        },
         "drive_analise_folder_id": {
           "type": "string",
           "maxLength": 128
@@ -428,6 +440,10 @@
         "drive_analise_folder_url": {
           "type": "string",
           "maxLength": 500
+        },
+        "drive_laudo_file_id": {
+          "type": "string",
+          "maxLength": 128
         },
         "parametros": {
           "type": "object",

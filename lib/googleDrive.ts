@@ -117,6 +117,34 @@ export function buildDriveFolderUrl(folderId: string): string {
   return `https://drive.google.com/drive/folders/${folderId}`;
 }
 
+export function buildDriveFileUrl(fileId: string): string {
+  if (!isValidDriveId(fileId)) {
+    throw new Error('ID de arquivo do Google Drive inválido.');
+  }
+  return `https://drive.google.com/file/d/${fileId}/view`;
+}
+
+export function resolveDriveFileUrl(file: { id: string; webViewLink?: string }): string {
+  if (file.webViewLink && isSafeDriveUrl(file.webViewLink)) {
+    return file.webViewLink;
+  }
+  return buildDriveFileUrl(file.id);
+}
+
+export function isSupabaseStorageUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url.trim());
+    const host = parsed.hostname.toLowerCase();
+    return (
+      (host.endsWith('.supabase.co') || host.endsWith('.supabase.in')) &&
+      parsed.pathname.includes('/storage/')
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function isSafeDriveUrl(url: string | null | undefined): boolean {
   if (!url) return false;
   try {
@@ -540,4 +568,62 @@ export async function ensureRequisicaoDriveFolders(
     drive_analise_folder_id: analiseSub.id,
     drive_analise_folder_url: analiseSub.webViewLink,
   };
+}
+
+function inferFilenameAndExtension(
+  sourceUrl: string,
+  mimeType: string,
+  fallbackBaseName: string
+): string {
+  try {
+    const parsed = new URL(sourceUrl);
+    const last = parsed.pathname.split('/').filter(Boolean).pop();
+    if (last) {
+      const decoded = decodeURIComponent(last).trim();
+      if (decoded && decoded.length <= 180) {
+        return sanitizeDriveName(decoded, 180);
+      }
+    }
+  } catch {
+    // ignore URL parse error
+  }
+
+  let ext = '.pdf';
+  const lowerMime = (mimeType || '').toLowerCase();
+  if (lowerMime.includes('png')) ext = '.png';
+  else if (lowerMime.includes('jpeg') || lowerMime.includes('jpg')) ext = '.jpg';
+  else if (lowerMime.includes('webp')) ext = '.webp';
+  return `${sanitizeDriveName(fallbackBaseName, 120)}${ext}`;
+}
+
+export async function fetchLegacyStorageFileBlob(
+  storageUrl: string,
+  fallbackBaseName: string
+): Promise<{ blob: Blob; filename: string; contentType: string }> {
+  // Tenta proxy server-side seguro para evitar bloqueio de CORS no navegador
+  const proxyRes = await fetch('/api/proxy-storage-file', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: storageUrl }),
+  });
+
+  if (!proxyRes.ok) {
+    let errMsg = `Não foi possível baixar o arquivo legado (HTTP ${proxyRes.status}).`;
+    try {
+      const errJson = (await proxyRes.json()) as { error?: string };
+      if (errJson?.error) errMsg = errJson.error;
+    } catch {
+      // ignore json parse error
+    }
+    throw new Error(errMsg);
+  }
+
+  const contentType = proxyRes.headers.get('content-type') || 'application/octet-stream';
+  const headerName = proxyRes.headers.get('x-original-filename');
+  const decodedHeaderName = headerName ? decodeURIComponent(headerName) : '';
+  const filename =
+    decodedHeaderName || inferFilenameAndExtension(storageUrl, contentType, fallbackBaseName);
+
+  const blob = await proxyRes.blob();
+  return { blob, filename, contentType };
 }

@@ -324,7 +324,9 @@ service cloud.firestore {
           'data_producao_lote', 'tipo_produto_temperatura', 'email_envio_laudo',
           'data_validade', 'temp_produto', 'temp_ambiente',
           'drive_req_folder_id', 'drive_req_folder_url',
+          'drive_req_pdf_id', 'drive_req_pdf_url', 'drive_req_pdf_nome',
           'drive_analise_folder_id', 'drive_analise_folder_url',
+          'drive_laudo_file_id',
           'parametros', 'ownerId', 'created_at', 'updated_at'
         ]) &&
         data.numero is int && data.numero >= 1 &&
@@ -353,8 +355,12 @@ service cloud.firestore {
         (!('temp_ambiente' in data) || data.temp_ambiente == null || (data.temp_ambiente is string && data.temp_ambiente.size() <= 30)) &&
         (!('drive_req_folder_id' in data) || isValidOptionalDriveId(data.drive_req_folder_id)) &&
         (!('drive_req_folder_url' in data) || isValidOptionalDriveUrl(data.drive_req_folder_url)) &&
+        (!('drive_req_pdf_id' in data) || isValidOptionalDriveId(data.drive_req_pdf_id)) &&
+        (!('drive_req_pdf_url' in data) || isValidOptionalDriveUrl(data.drive_req_pdf_url)) &&
+        (!('drive_req_pdf_nome' in data) || data.drive_req_pdf_nome == null || (data.drive_req_pdf_nome is string && data.drive_req_pdf_nome.size() <= 255)) &&
         (!('drive_analise_folder_id' in data) || isValidOptionalDriveId(data.drive_analise_folder_id)) &&
         (!('drive_analise_folder_url' in data) || isValidOptionalDriveUrl(data.drive_analise_folder_url)) &&
+        (!('drive_laudo_file_id' in data) || isValidOptionalDriveId(data.drive_laudo_file_id)) &&
         isValidRequisicaoParametros(data.parametros) &&
         isValidId(data.ownerId) &&
         data.created_at is timestamp &&
@@ -608,15 +614,28 @@ service cloud.firestore {
           (
             hasPerm('editar_laudos_status') &&
             (
-              (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'laudo_url', 'laudo_nome', 'has_laudo_arquivo', 'updated_at'])) ||
-              (existing().status == 'Pendente' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'laudo_url', 'laudo_nome', 'has_laudo_arquivo', 'updated_at'])) ||
-              (existing().status in ['Conforme', 'Não Conforme'] && incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly(['laudo_url', 'laudo_nome', 'has_laudo_arquivo', 'updated_at']))
+              (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'laudo_url', 'laudo_nome', 'has_laudo_arquivo', 'drive_laudo_file_id',
+                'drive_req_folder_id', 'drive_req_folder_url',
+                'drive_analise_folder_id', 'drive_analise_folder_url', 'updated_at'
+              ])) ||
+              (existing().status == 'Pendente' && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'laudo_url', 'laudo_nome', 'has_laudo_arquivo', 'drive_laudo_file_id',
+                'drive_req_folder_id', 'drive_req_folder_url',
+                'drive_analise_folder_id', 'drive_analise_folder_url', 'updated_at'
+              ])) ||
+              (existing().status in ['Conforme', 'Não Conforme'] && incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly([
+                'laudo_url', 'laudo_nome', 'has_laudo_arquivo', 'drive_laudo_file_id',
+                'drive_req_folder_id', 'drive_req_folder_url',
+                'drive_analise_folder_id', 'drive_analise_folder_url', 'updated_at'
+              ]))
             )
           ) ||
           (
             (hasPerm('criar_requisicoes') || hasPerm('editar_laudos_status')) &&
             incoming().diff(existing()).affectedKeys().hasOnly([
               'drive_req_folder_id', 'drive_req_folder_url',
+              'drive_req_pdf_id', 'drive_req_pdf_url', 'drive_req_pdf_nome',
               'drive_analise_folder_id', 'drive_analise_folder_url',
               'updated_at'
             ])

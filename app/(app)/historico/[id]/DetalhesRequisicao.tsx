@@ -31,16 +31,18 @@ import {
   ensureEstablishmentDriveStructure,
   ensureRequisicaoDriveFolders,
   extractDriveFolderId,
+  fetchLegacyStorageFileBlob,
   isSafeDriveUrl,
+  isSupabaseStorageUrl,
   listDriveFilesInFolder,
+  resolveDriveFileUrl,
   uploadBlobToDriveFolder,
+  type DriveFileItem,
 } from '@/lib/googleDrive';
 import {
   downloadLaudoFileFromFirestore,
   formatFileSizeLabel,
   MAX_LAUDO_DRIVE_BYTES,
-  MAX_LAUDO_FIRESTORE_BYTES,
-  saveLaudoFileToFirestore,
 } from '@/lib/laudoStorage';
 import { generateRequisicaoPdf, generateRequisicaoPdfBlob } from '@/lib/pdfGenerator';
 import { useAuth } from '@/components/FirebaseProvider';
@@ -148,8 +150,12 @@ interface RequisicaoDetalhes {
   temp_ambiente?: string | null;
   drive_req_folder_id?: string | null;
   drive_req_folder_url?: string | null;
+  drive_req_pdf_id?: string | null;
+  drive_req_pdf_url?: string | null;
+  drive_req_pdf_nome?: string | null;
   drive_analise_folder_id?: string | null;
   drive_analise_folder_url?: string | null;
+  drive_laudo_file_id?: string | null;
   parametros?: { [key: string]: boolean };
   ownerId: string;
 }
@@ -187,6 +193,9 @@ export default function DetalhesRequisicao() {
   const [printing, setPrinting] = useState(false);
   const [driveBusy, setDriveBusy] = useState(false);
   const [driveFeedback, setDriveFeedback] = useState('');
+  const [driveReqFiles, setDriveReqFiles] = useState<DriveFileItem[]>([]);
+  const [driveAnaliseFiles, setDriveAnaliseFiles] = useState<DriveFileItem[]>([]);
+  const [loadingDriveFiles, setLoadingDriveFiles] = useState(false);
   const [driveConfirm, setDriveConfirm] = useState<{
     title: string;
     description: string;
@@ -304,52 +313,54 @@ export default function DetalhesRequisicao() {
     setMessage('');
 
     try {
-      let hasArquivo = Boolean(requisicao.has_laudo_arquivo);
+      const hasArquivo = Boolean(requisicao.has_laudo_arquivo);
       let laudoNome = requisicao.laudo_nome || null;
       let finalUrl = sanitizeText(laudoUrlInput, 2000);
+      let driveLaudoFileId = requisicao.drive_laudo_file_id || null;
+      let folderPatch: {
+        drive_req_folder_id?: string;
+        drive_req_folder_url?: string;
+        drive_analise_folder_id?: string;
+        drive_analise_folder_url?: string;
+      } = {};
 
       if (selectedFile) {
         if (selectedFile.size > MAX_LAUDO_DRIVE_BYTES) {
           setMessage(
             `Arquivo muito grande (${formatFileSizeLabel(
               selectedFile.size
-            )}). O limite máximo é 10 MB no armazenamento direto ou 25 MB via Google Drive.`
+            )}). O limite máximo é 25 MB para envio ao Google Drive.`
           );
           setUploading(false);
           return;
         }
 
-        if (selectedFile.size > MAX_LAUDO_FIRESTORE_BYTES) {
-          // Arquivos entre 10 MB e 25 MB são enviados diretamente para a pasta Análises do Google Drive
-          const driveRes = await ensureDriveFoldersForThisReq();
-          if (!driveRes) {
-            setMessage('Não foi possível conectar ao Google Drive para arquivos acima de 10 MB.');
-            setUploading(false);
-            return;
-          }
-          const uploaded = await uploadBlobToDriveFolder(
-            driveRes.token,
-            driveRes.reqFolders.drive_analise_folder_id,
-            selectedFile.name,
-            selectedFile,
-            selectedFile.type
-          );
-          laudoNome = uploaded.name.slice(0, 255);
-          if (uploaded.webViewLink && isSafeDriveUrl(uploaded.webViewLink)) {
-            finalUrl = sanitizeText(uploaded.webViewLink, 2000);
-            setLaudoUrlInput(uploaded.webViewLink);
-          }
-        } else {
-          const saved = await saveLaudoFileToFirestore({
-            requisicaoId: requisicao.id,
-            ownerId: requisicao.ownerId || user.uid,
-            file: selectedFile,
-            canGlobalRead,
-            currentUid: user.uid,
-          });
-          hasArquivo = true;
-          laudoNome = saved.nome;
+        const driveRes = await ensureDriveFoldersForThisReq();
+        if (!driveRes) {
+          setMessage('Conecte sua conta Google Drive para salvar o laudo na pasta Análises.');
+          setUploading(false);
+          return;
         }
+
+        const uploaded = await uploadBlobToDriveFolder(
+          driveRes.token,
+          driveRes.reqFolders.drive_analise_folder_id,
+          selectedFile.name,
+          selectedFile,
+          selectedFile.type
+        );
+        const driveFileUrl = resolveDriveFileUrl(uploaded);
+        laudoNome = sanitizeText(uploaded.name, 255);
+        finalUrl = sanitizeText(driveFileUrl, 2000);
+        driveLaudoFileId = uploaded.id;
+        folderPatch = driveRes.reqFolders;
+        setLaudoUrlInput(driveFileUrl);
+      } else if (finalUrl && isSupabaseStorageUrl(finalUrl)) {
+        setMessage(
+          'Links do Storage do Supabase não devem permanecer como destino final. Use o botão "Transferir Laudo do Supabase para o Drive" ou anexe um arquivo para salvá-lo no Google Drive.'
+        );
+        setUploading(false);
+        return;
       }
 
       const isTerminalLocked =
@@ -363,6 +374,8 @@ export default function DetalhesRequisicao() {
         laudo_url: finalUrl,
         laudo_nome: laudoNome,
         has_laudo_arquivo: hasArquivo,
+        drive_laudo_file_id: driveLaudoFileId,
+        ...folderPatch,
         updated_at: serverTimestamp(),
       });
 
@@ -372,14 +385,23 @@ export default function DetalhesRequisicao() {
         laudo_url: finalUrl,
         laudo_nome: laudoNome,
         has_laudo_arquivo: hasArquivo,
+        drive_laudo_file_id: driveLaudoFileId,
+        ...folderPatch,
       });
-      setMessage('Laudo salvo com sucesso!');
+      setMessage('Laudo salvo na pasta Análises do Google Drive com sucesso!');
       setSelectedFile(null);
     } catch (err: unknown) {
-      try {
-        handleFirestoreError(err, OperationType.UPDATE, `requisicoes/${requisicao.id}`);
-      } catch (wrapped) {
-        setMessage(`Erro ao salvar: ${wrapped instanceof Error ? wrapped.message : String(wrapped)}`);
+      if (err instanceof DriveApiError && err.code === 'TOKEN_EXPIRED') {
+        clearDriveToken();
+      }
+      if (err instanceof DriveApiError) {
+        setMessage(`Erro no Google Drive: ${err.message}`);
+      } else {
+        try {
+          handleFirestoreError(err, OperationType.UPDATE, `requisicoes/${requisicao.id}`);
+        } catch (wrapped) {
+          setMessage(`Erro ao salvar: ${wrapped instanceof Error ? wrapped.message : String(wrapped)}`);
+        }
       }
     } finally {
       setUploading(false);
@@ -475,6 +497,100 @@ export default function DetalhesRequisicao() {
     return { token, reqFolders };
   };
 
+  const handleLoadDriveFolderFiles = async () => {
+    if (!requisicao) return;
+    setLoadingDriveFiles(true);
+    setDriveFeedback('');
+    try {
+      const token = driveAccessToken || (await connectGoogleDrive());
+      const reqId = requisicao.drive_req_folder_id;
+      const analiseId = requisicao.drive_analise_folder_id;
+
+      const [reqList, analiseList] = await Promise.all([
+        reqId ? listDriveFilesInFolder(token, reqId) : Promise.resolve([]),
+        analiseId ? listDriveFilesInFolder(token, analiseId) : Promise.resolve([]),
+      ]);
+      setDriveReqFiles(reqList);
+      setDriveAnaliseFiles(analiseList);
+    } catch (err: unknown) {
+      if (err instanceof DriveApiError && err.code === 'TOKEN_EXPIRED') {
+        clearDriveToken();
+      }
+      setDriveFeedback(
+        `Erro ao listar arquivos no Drive: ${
+          err instanceof DriveApiError ? err.message : getFriendlyFirestoreErrorMessage(err)
+        }`
+      );
+    } finally {
+      setLoadingDriveFiles(false);
+    }
+  };
+
+  const handleMigrateSupabaseLaudoToDrive = async () => {
+    if (!requisicao || !isSupabaseStorageUrl(requisicao.laudo_url)) return;
+    setDriveBusy(true);
+    setMessage('');
+    setDriveFeedback('');
+    try {
+      const { blob, filename, contentType } = await fetchLegacyStorageFileBlob(
+        requisicao.laudo_url!,
+        `laudo_req_${requisicao.numero ?? requisicao.id}`
+      );
+      const res = await ensureDriveFoldersForThisReq();
+      if (!res) return;
+
+      const uploaded = await uploadBlobToDriveFolder(
+        res.token,
+        res.reqFolders.drive_analise_folder_id,
+        filename,
+        blob,
+        contentType
+      );
+      const driveFileUrl = resolveDriveFileUrl(uploaded);
+      const laudoNome = sanitizeText(uploaded.name, 255);
+
+      await updateDoc(doc(db, 'requisicoes', requisicao.id), {
+        laudo_url: driveFileUrl,
+        laudo_nome: laudoNome,
+        drive_laudo_file_id: uploaded.id,
+        drive_req_folder_id: res.reqFolders.drive_req_folder_id,
+        drive_req_folder_url: res.reqFolders.drive_req_folder_url,
+        drive_analise_folder_id: res.reqFolders.drive_analise_folder_id,
+        drive_analise_folder_url: res.reqFolders.drive_analise_folder_url,
+        updated_at: serverTimestamp(),
+      });
+
+      setLaudoUrlInput(driveFileUrl);
+      setRequisicao((prev) =>
+        prev
+          ? {
+              ...prev,
+              laudo_url: driveFileUrl,
+              laudo_nome: laudoNome,
+              drive_laudo_file_id: uploaded.id,
+              ...res.reqFolders,
+            }
+          : prev
+      );
+      setMessage('Laudo transferido do Supabase Storage para a pasta Análises do Google Drive!');
+      setDriveFeedback(`Arquivo "${uploaded.name}" salvo na pasta Análises e link atualizado para o Google Drive.`);
+    } catch (err: unknown) {
+      if (err instanceof DriveApiError && err.code === 'TOKEN_EXPIRED') {
+        clearDriveToken();
+      }
+      const msg =
+        err instanceof DriveApiError
+          ? err.message
+          : err instanceof Error
+            ? err.message
+            : getFriendlyFirestoreErrorMessage(err);
+      setMessage(`Erro na transferência: ${msg}`);
+      setDriveFeedback(`Erro na transferência: ${msg}`);
+    } finally {
+      setDriveBusy(false);
+    }
+  };
+
   const handleSyncDriveFolders = async () => {
     setDriveBusy(true);
     setDriveFeedback('');
@@ -540,14 +656,39 @@ export default function DetalhesRequisicao() {
       const runUpload = async () => {
         setDriveBusy(true);
         try {
-          await uploadBlobToDriveFolder(
+          const uploadedPdf = await uploadBlobToDriveFolder(
             res.token,
             res.reqFolders.drive_req_folder_id,
             filename,
             blob,
             'application/pdf'
           );
-          setDriveFeedback(`PDF "${filename}" enviado para a pasta Requerimentos no Drive!`);
+          const pdfDriveUrl = resolveDriveFileUrl(uploadedPdf);
+          const pdfNome = sanitizeText(uploadedPdf.name || filename, 255);
+
+          await updateDoc(doc(db, 'requisicoes', requisicao.id), {
+            drive_req_folder_id: res.reqFolders.drive_req_folder_id,
+            drive_req_folder_url: res.reqFolders.drive_req_folder_url,
+            drive_req_pdf_id: uploadedPdf.id,
+            drive_req_pdf_url: pdfDriveUrl,
+            drive_req_pdf_nome: pdfNome,
+            drive_analise_folder_id: res.reqFolders.drive_analise_folder_id,
+            drive_analise_folder_url: res.reqFolders.drive_analise_folder_url,
+            updated_at: serverTimestamp(),
+          });
+
+          setRequisicao((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  ...res.reqFolders,
+                  drive_req_pdf_id: uploadedPdf.id,
+                  drive_req_pdf_url: pdfDriveUrl,
+                  drive_req_pdf_nome: pdfNome,
+                }
+              : prev
+          );
+          setDriveFeedback(`PDF "${filename}" salvo na pasta Requerimentos e vinculado à requisição!`);
         } catch (err: unknown) {
           if (err instanceof DriveApiError && err.code === 'TOKEN_EXPIRED') clearDriveToken();
           setDriveFeedback(
@@ -613,11 +754,34 @@ export default function DetalhesRequisicao() {
             fileToUpload,
             fileToUpload.type
           );
-          if (uploaded.webViewLink && isSafeDriveUrl(uploaded.webViewLink)) {
-            setLaudoUrlInput(uploaded.webViewLink);
-          }
+          const driveFileUrl = resolveDriveFileUrl(uploaded);
+          const laudoNome = sanitizeText(uploaded.name, 255);
+
+          await updateDoc(doc(db, 'requisicoes', requisicao.id), {
+            laudo_url: driveFileUrl,
+            laudo_nome: laudoNome,
+            drive_laudo_file_id: uploaded.id,
+            drive_req_folder_id: res.reqFolders.drive_req_folder_id,
+            drive_req_folder_url: res.reqFolders.drive_req_folder_url,
+            drive_analise_folder_id: res.reqFolders.drive_analise_folder_id,
+            drive_analise_folder_url: res.reqFolders.drive_analise_folder_url,
+            updated_at: serverTimestamp(),
+          });
+
+          setLaudoUrlInput(driveFileUrl);
+          setRequisicao((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  laudo_url: driveFileUrl,
+                  laudo_nome: laudoNome,
+                  drive_laudo_file_id: uploaded.id,
+                  ...res.reqFolders,
+                }
+              : prev
+          );
           setDriveFeedback(
-            `Arquivo "${uploaded.name}" enviado para a pasta Análises! Se desejar, clique em "Salvar Laudo" para gravar o link na requisição.`
+            `Arquivo "${uploaded.name}" salvo na pasta Análises e link do Google Drive atualizado na requisição!`
           );
         } catch (err: unknown) {
           if (err instanceof DriveApiError && err.code === 'TOKEN_EXPIRED') clearDriveToken();
@@ -724,6 +888,30 @@ export default function DetalhesRequisicao() {
             Gerenciar Laudo e Resultado
           </h3>
           <div className="p-6 space-y-6">
+            {isSupabaseStorageUrl(requisicao.laudo_url) && (
+              <div className="p-4 rounded-lg border border-amber-300 bg-amber-50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div className="text-xs text-amber-950 space-y-1">
+                  <p className="font-semibold">
+                    Link legado do Supabase Storage detectado neste laudo
+                  </p>
+                  <p>
+                    Este link aponta para o antigo Storage do Supabase. Transfira o arquivo para a pasta{' '}
+                    <strong>Análises</strong> do Google Drive para substituí-lo por um link do Drive.
+                  </p>
+                </div>
+                {canEditLaudo && (
+                  <button
+                    type="button"
+                    onClick={handleMigrateSupabaseLaudoToDrive}
+                    disabled={driveBusy}
+                    className="px-4 py-2 text-xs font-semibold text-white bg-amber-600 rounded-md hover:bg-amber-700 disabled:bg-slate-400 whitespace-nowrap"
+                  >
+                    {driveBusy ? 'Transferindo...' : 'Transferir do Supabase para o Drive'}
+                  </button>
+                )}
+              </div>
+            )}
+
             {canEditLaudo ? (
               <form onSubmit={handleSaveLaudo} className="space-y-4">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -743,7 +931,7 @@ export default function DetalhesRequisicao() {
                   </div>
                   <div>
                     <label className="block text-sm font-medium text-gray-700">
-                      Anexar/Substituir Laudo (PDF, JPG, PNG — até 10 MB direto ou 25 MB via Drive)
+                      Anexar/Substituir Laudo na Pasta Análises (PDF, JPG, PNG — até 25 MB no Drive)
                     </label>
                     <input
                       type="file"
@@ -752,47 +940,53 @@ export default function DetalhesRequisicao() {
                       className="w-full mt-1 text-sm text-gray-700 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border file:border-gray-300 file:bg-white file:text-gray-700 hover:file:bg-gray-100"
                     />
                     {selectedFile && (
-                      <p className="text-xs text-gray-500 mt-1">
-                        Selecionado: {selectedFile.name} ({formatFileSizeLabel(selectedFile.size)})
-                        {selectedFile.size > MAX_LAUDO_FIRESTORE_BYTES && selectedFile.size <= MAX_LAUDO_DRIVE_BYTES
-                          ? ' — será salvo na pasta Análises do Google Drive.'
-                          : ''}
+                      <p className="text-xs text-emerald-700 mt-1">
+                        Selecionado: {selectedFile.name} ({formatFileSizeLabel(selectedFile.size)}) — será salvo na pasta Análises do Google Drive.
                       </p>
                     )}
                   </div>
                 </div>
                 <div>
-                  <label className="block text-sm font-medium text-gray-700">Link externo do Laudo (Opcional)</label>
+                  <label className="block text-sm font-medium text-gray-700">Link do Laudo no Google Drive</label>
                   <input
                     type="url"
                     maxLength={2000}
-                    placeholder="https://..."
+                    placeholder="https://drive.google.com/file/d/..."
                     value={laudoUrlInput}
                     onChange={(e) => setLaudoUrlInput(e.target.value)}
                     className="w-full mt-1 p-2 bg-white border border-gray-300 rounded-md text-gray-800"
                   />
                 </div>
-                <div className="flex justify-between items-center">
-                  <div className="space-x-4">
-                    {requisicao.has_laudo_arquivo && (
+                <div className="flex flex-wrap justify-between items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-3">
+                    {requisicao.has_laudo_arquivo && !isSafeDriveUrl(requisicao.laudo_url) && (
                       <button
                         type="button"
                         onClick={handleDownloadLaudo}
                         className="text-sm text-blue-600 hover:underline"
                       >
-                        Baixar {requisicao.laudo_nome || 'laudo anexado'}
+                        Baixar {requisicao.laudo_nome || 'laudo anexado (legado)'}
                       </button>
                     )}
-                    {requisicao.laudo_url && (
+                    {isSafeDriveUrl(requisicao.laudo_url) ? (
+                      <a
+                        href={requisicao.laudo_url!}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 rounded-md hover:bg-emerald-700"
+                      >
+                        Abrir Laudo no Google Drive {requisicao.laudo_nome ? `(${requisicao.laudo_nome})` : ''}
+                      </a>
+                    ) : requisicao.laudo_url ? (
                       <a
                         href={requisicao.laudo_url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="text-sm text-blue-600 hover:underline break-all"
+                        className="text-sm text-amber-700 hover:underline break-all"
                       >
-                        Abrir link do laudo
+                        Abrir link legado
                       </a>
-                    )}
+                    ) : null}
                     {!requisicao.has_laudo_arquivo && !requisicao.laudo_url && (
                       <span className="text-sm text-gray-500">Nenhum laudo anexado.</span>
                     )}
@@ -802,16 +996,16 @@ export default function DetalhesRequisicao() {
                     disabled={uploading}
                     className="px-4 py-2 text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:bg-gray-400"
                   >
-                    {uploading ? 'Salvando...' : 'Salvar Laudo'}
+                    {uploading ? 'Salvando no Drive...' : 'Salvar Laudo'}
                   </button>
                 </div>
-                {message && <p className="text-center text-sm text-gray-600">{message}</p>}
+                {message && <p className="text-center text-sm text-gray-700">{message}</p>}
               </form>
             ) : (
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="space-x-4 text-sm">
+                <div className="flex flex-wrap items-center gap-4 text-sm">
                   <span className="font-medium text-gray-700">Status atual: {requisicao.status}</span>
-                  {requisicao.has_laudo_arquivo && (
+                  {requisicao.has_laudo_arquivo && !isSafeDriveUrl(requisicao.laudo_url) && (
                     <button
                       type="button"
                       onClick={handleDownloadLaudo}
@@ -820,7 +1014,16 @@ export default function DetalhesRequisicao() {
                       Baixar {requisicao.laudo_nome || 'laudo anexado'}
                     </button>
                   )}
-                  {requisicao.laudo_url && (
+                  {isSafeDriveUrl(requisicao.laudo_url) ? (
+                    <a
+                      href={requisicao.laudo_url!}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="px-3 py-1.5 text-xs font-semibold text-white bg-emerald-600 rounded-md hover:bg-emerald-700"
+                    >
+                      Abrir Laudo no Google Drive
+                    </a>
+                  ) : requisicao.laudo_url ? (
                     <a
                       href={requisicao.laudo_url}
                       target="_blank"
@@ -829,7 +1032,7 @@ export default function DetalhesRequisicao() {
                     >
                       Abrir link do laudo
                     </a>
-                  )}
+                  ) : null}
                 </div>
                 <span className="text-xs text-gray-500">Visualização somente leitura</span>
               </div>
@@ -864,7 +1067,7 @@ export default function DetalhesRequisicao() {
         <div className="border rounded-lg overflow-hidden bg-slate-50 mb-8">
           <div className="bg-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
             <h3 className="text-lg font-semibold text-slate-800">
-              Google Drive — Pastas de Requerimentos e Análises
+              Google Drive — Pastas e Arquivos Salvos (Requerimentos e Análises)
             </h3>
             {canSyncDrive && !isDriveConnected && (
               <GoogleDriveButton
@@ -876,7 +1079,17 @@ export default function DetalhesRequisicao() {
             )}
           </div>
           <div className="p-5 space-y-4">
-            <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2.5">
+              {isSafeDriveUrl(requisicao.drive_req_pdf_url) && (
+                <a
+                  href={requisicao.drive_req_pdf_url!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3.5 py-2 text-xs font-semibold bg-blue-600 text-white rounded-md hover:bg-blue-700"
+                >
+                  Abrir PDF do Requerimento (Drive)
+                </a>
+              )}
               {isSafeDriveUrl(requisicao.drive_req_folder_url) && (
                 <a
                   href={requisicao.drive_req_folder_url!}
@@ -885,6 +1098,16 @@ export default function DetalhesRequisicao() {
                   className="px-3.5 py-2 text-xs font-semibold bg-blue-50 text-blue-700 border border-blue-200 rounded-md hover:bg-blue-100"
                 >
                   Abrir Pasta Requerimentos (Drive)
+                </a>
+              )}
+              {isSafeDriveUrl(requisicao.laudo_url) && (
+                <a
+                  href={requisicao.laudo_url!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3.5 py-2 text-xs font-semibold bg-emerald-600 text-white rounded-md hover:bg-emerald-700"
+                >
+                  Abrir Laudo Salvo (Drive)
                 </a>
               )}
               {isSafeDriveUrl(requisicao.drive_analise_folder_url) && (
@@ -921,10 +1144,10 @@ export default function DetalhesRequisicao() {
                   disabled={driveBusy}
                   className="px-3.5 py-2 text-xs font-semibold text-white bg-blue-600 rounded-md hover:bg-blue-700 disabled:bg-slate-400"
                 >
-                  Enviar PDF para &ldquo;Requerimentos&rdquo;
+                  Salvar PDF em &ldquo;Requerimentos&rdquo;
                 </button>
                 <label className="px-3.5 py-2 text-xs font-semibold text-white bg-emerald-600 rounded-md hover:bg-emerald-700 cursor-pointer">
-                  Enviar Laudo para &ldquo;Análises&rdquo;
+                  Salvar Laudo em &ldquo;Análises&rdquo;
                   <input
                     type="file"
                     accept=".pdf,.jpg,.jpeg,.png"
@@ -937,6 +1160,69 @@ export default function DetalhesRequisicao() {
                     }}
                   />
                 </label>
+                {(requisicao.drive_req_folder_id || requisicao.drive_analise_folder_id) && (
+                  <button
+                    type="button"
+                    onClick={handleLoadDriveFolderFiles}
+                    disabled={loadingDriveFiles}
+                    className="px-3.5 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-100 disabled:opacity-50"
+                  >
+                    {loadingDriveFiles ? 'Listando...' : 'Listar Arquivos nas Pastas'}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {(driveReqFiles.length > 0 || driveAnaliseFiles.length > 0) && (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 border-t border-slate-200">
+                <div>
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-blue-800 mb-2">
+                    Arquivos em Requerimentos ({driveReqFiles.length})
+                  </h4>
+                  {driveReqFiles.length === 0 ? (
+                    <p className="text-xs text-slate-500">Nenhum arquivo listado.</p>
+                  ) : (
+                    <ul className="space-y-1.5">
+                      {driveReqFiles.map((f) => (
+                        <li key={f.id}>
+                          <a
+                            href={resolveDriveFileUrl(f)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-xs text-blue-700 hover:underline flex items-center gap-1.5"
+                          >
+                            <span>📄</span>
+                            <span className="truncate">{f.name}</span>
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+                <div>
+                  <h4 className="text-xs font-semibold uppercase tracking-wide text-emerald-800 mb-2">
+                    Arquivos em Análises ({driveAnaliseFiles.length})
+                  </h4>
+                  {driveAnaliseFiles.length === 0 ? (
+                    <p className="text-xs text-slate-500">Nenhum arquivo listado.</p>
+                  ) : (
+                    <ul className="space-y-1.5">
+                      {driveAnaliseFiles.map((f) => (
+                        <li key={f.id}>
+                          <a
+                            href={resolveDriveFileUrl(f)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="text-xs text-emerald-700 hover:underline flex items-center gap-1.5"
+                          >
+                            <span>📄</span>
+                            <span className="truncate">{f.name}</span>
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               </div>
             )}
 

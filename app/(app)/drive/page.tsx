@@ -31,12 +31,15 @@ import {
   ensureEstablishmentDriveStructure,
   ensureRequisicaoDriveFolders,
   extractDriveFolderId,
+  fetchLegacyStorageFileBlob,
   findOrCreateDriveFolder,
   getDriveFolderMetadata,
   isSafeDriveUrl,
+  isSupabaseStorageUrl,
   listDriveFilesInFolder,
   listDriveSubfolders,
   matchEstablishmentFolder,
+  resolveDriveFileUrl,
   trashDriveFile,
   uploadBlobToDriveFolder,
   type DriveFileItem,
@@ -84,8 +87,14 @@ interface RequisicaoRow {
   parametros?: { [key: string]: boolean };
   drive_req_folder_id?: string | null;
   drive_req_folder_url?: string | null;
+  drive_req_pdf_id?: string | null;
+  drive_req_pdf_url?: string | null;
+  drive_req_pdf_nome?: string | null;
   drive_analise_folder_id?: string | null;
   drive_analise_folder_url?: string | null;
+  laudo_url?: string | null;
+  laudo_nome?: string | null;
+  drive_laudo_file_id?: string | null;
   ownerId: string;
 }
 
@@ -206,8 +215,8 @@ export default function GoogleDriveManagerPage() {
       : query(collection(db, 'estabelecimentos'), where('ownerId', '==', user.uid), limit(200));
 
     const reqQ = canGlobalRead
-      ? query(collection(db, 'requisicoes'), limit(50))
-      : query(collection(db, 'requisicoes'), where('ownerId', '==', user.uid), limit(50));
+      ? query(collection(db, 'requisicoes'), limit(200))
+      : query(collection(db, 'requisicoes'), where('ownerId', '==', user.uid), limit(200));
 
     const unsubEst = onSnapshot(
       estQ,
@@ -583,17 +592,27 @@ export default function GoogleDriveManagerPage() {
       const duplicate = existingFiles.find((f) => f.name === filename);
 
       const finishUpload = async () => {
-        await uploadBlobToDriveFolder(token, reqFolders.drive_req_folder_id, filename, blob, 'application/pdf');
+        const uploadedPdf = await uploadBlobToDriveFolder(
+          token,
+          reqFolders.drive_req_folder_id,
+          filename,
+          blob,
+          'application/pdf'
+        );
+        const pdfUrl = resolveDriveFileUrl(uploadedPdf);
         await updateDoc(doc(db, 'requisicoes', reqItem.id), {
           drive_req_folder_id: reqFolders.drive_req_folder_id,
           drive_req_folder_url: reqFolders.drive_req_folder_url,
+          drive_req_pdf_id: uploadedPdf.id,
+          drive_req_pdf_url: pdfUrl,
+          drive_req_pdf_nome: sanitizeText(uploadedPdf.name || filename, 255),
           drive_analise_folder_id: reqFolders.drive_analise_folder_id,
           drive_analise_folder_url: reqFolders.drive_analise_folder_url,
           updated_at: serverTimestamp(),
         });
         setStatusMessage({
           type: 'success',
-          text: `Pastas da Req. Nº ${reqItem.numero} criadas e PDF "${filename}" enviado para "Requerimentos"!`,
+          text: `Pastas da Req. Nº ${reqItem.numero} criadas e PDF "${filename}" salvo em "Requerimentos"!`,
         });
       };
 
@@ -707,6 +726,136 @@ export default function GoogleDriveManagerPage() {
           });
         } catch (err) {
           handleDriveException(err, `Erro ao mover "${item.name}" para a lixeira`);
+        } finally {
+          setBusyAction(null);
+        }
+      },
+    });
+  };
+
+  const legacySupabaseReqs = useMemo(
+    () => requisicoes.filter((r) => isSupabaseStorageUrl(r.laudo_url)),
+    [requisicoes]
+  );
+
+  const migrateSingleSupabaseLaudo = useCallback(
+    async (reqItem: RequisicaoRow, token: string, cachedSubfolders?: DriveFolderItem[]) => {
+      if (!isSupabaseStorageUrl(reqItem.laudo_url)) return;
+      const { blob, filename, contentType } = await fetchLegacyStorageFileBlob(
+        reqItem.laudo_url!,
+        `laudo_req_${reqItem.numero ?? reqItem.id}`
+      );
+      const est = estabelecimentos.find((e) => e.id === reqItem.estabelecimento_id) || {
+        id: reqItem.estabelecimento_id,
+        nome: reqItem.estabelecimento_nome,
+        numero_sim: reqItem.estabelecimento_numero_sim,
+      };
+      const estFolders = await ensureEstablishmentDriveStructure(token, est, rootFolderId, {
+        cachedSubfolders,
+      });
+
+      if (
+        est.id &&
+        (est.drive_folder_id !== estFolders.drive_folder_id ||
+          est.drive_req_folder_id !== estFolders.drive_req_folder_id ||
+          est.drive_analises_folder_id !== estFolders.drive_analises_folder_id)
+      ) {
+        await updateDoc(doc(db, 'estabelecimentos', est.id), {
+          drive_folder_id: estFolders.drive_folder_id,
+          drive_folder_url: estFolders.drive_folder_url,
+          drive_req_folder_id: estFolders.drive_req_folder_id,
+          drive_req_folder_url: estFolders.drive_req_folder_url,
+          drive_analises_folder_id: estFolders.drive_analises_folder_id,
+          drive_analises_folder_url: estFolders.drive_analises_folder_url,
+          updated_at: serverTimestamp(),
+        }).catch(() => {});
+      }
+
+      const reqFolders = await ensureRequisicaoDriveFolders(token, estFolders, {
+        numero: reqItem.numero ?? reqItem.id,
+        tipo_analise: reqItem.tipo_analise,
+        produto_nome: reqItem.produto_nome,
+      });
+
+      const uploaded = await uploadBlobToDriveFolder(
+        token,
+        reqFolders.drive_analise_folder_id,
+        filename,
+        blob,
+        contentType
+      );
+      const driveFileUrl = resolveDriveFileUrl(uploaded);
+
+      await updateDoc(doc(db, 'requisicoes', reqItem.id), {
+        laudo_url: driveFileUrl,
+        laudo_nome: sanitizeText(uploaded.name, 255),
+        drive_laudo_file_id: uploaded.id,
+        drive_req_folder_id: reqFolders.drive_req_folder_id,
+        drive_req_folder_url: reqFolders.drive_req_folder_url,
+        drive_analise_folder_id: reqFolders.drive_analise_folder_id,
+        drive_analise_folder_url: reqFolders.drive_analise_folder_url,
+        updated_at: serverTimestamp(),
+      });
+    },
+    [estabelecimentos, rootFolderId]
+  );
+
+  const handleMigrateSingleSupabase = async (reqItem: RequisicaoRow) => {
+    setBusyAction(`mig-${reqItem.id}`);
+    setStatusMessage(null);
+    try {
+      const token = await requireDriveToken();
+      const subfolders =
+        rootSubfolders.length > 0 ? rootSubfolders : await listDriveSubfolders(token, rootFolderId);
+      if (rootSubfolders.length === 0) setRootSubfolders(subfolders);
+      await migrateSingleSupabaseLaudo(reqItem, token, subfolders);
+      setStatusMessage({
+        type: 'success',
+        text: `Laudo da Req. Nº ${reqItem.numero} transferido do Supabase Storage para a pasta Análises do Google Drive!`,
+      });
+    } catch (err) {
+      handleDriveException(err, `Erro ao migrar laudo da Req. Nº ${reqItem.numero}`);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleMigrateAllSupabase = () => {
+    if (legacySupabaseReqs.length === 0) return;
+    setConfirmDialog({
+      title: `Migrar ${legacySupabaseReqs.length} laudo(s) do Supabase Storage para o Drive?`,
+      description:
+        'Cada arquivo de laudo será baixado do link antigo do Supabase, salvo na subpasta "Análises" da respectiva requisição no Google Drive e o link na requisição será atualizado para o Google Drive.',
+      confirmLabel: 'Migrar Todos para o Drive',
+      onConfirm: async () => {
+        setBusyAction('batch-mig-supabase');
+        setStatusMessage(null);
+        try {
+          const token = await requireDriveToken();
+          const subfolders =
+            rootSubfolders.length > 0 ? rootSubfolders : await listDriveSubfolders(token, rootFolderId);
+          if (rootSubfolders.length === 0) setRootSubfolders(subfolders);
+
+          let okCount = 0;
+          let failCount = 0;
+          for (const reqItem of legacySupabaseReqs) {
+            try {
+              await migrateSingleSupabaseLaudo(reqItem, token, subfolders);
+              okCount++;
+            } catch (rowErr) {
+              console.warn(`[drive/migrate] Falha Req ${reqItem.numero}:`, rowErr);
+              failCount++;
+            }
+          }
+
+          setStatusMessage({
+            type: failCount > 0 ? 'info' : 'success',
+            text: `Migração concluída: ${okCount} laudo(s) salvo(s) no Google Drive${
+              failCount > 0 ? `, ${failCount} com falha` : ''
+            }.`,
+          });
+        } catch (err) {
+          handleDriveException(err, 'Erro na migração em lote do Supabase para o Drive');
         } finally {
           setBusyAction(null);
         }
@@ -998,14 +1147,74 @@ export default function GoogleDriveManagerPage() {
           </div>
         </div>
 
+        {/* Legacy Supabase Storage -> Google Drive Migration */}
+        {legacySupabaseReqs.length > 0 && (
+          <div className="bg-amber-50 rounded-xl border border-amber-300 shadow-sm overflow-hidden">
+            <div className="p-6 border-b border-amber-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+              <div>
+                <h2 className="text-lg font-semibold text-amber-950">
+                  Laudos com Link Legado do Supabase Storage ({legacySupabaseReqs.length})
+                </h2>
+                <p className="text-xs text-amber-900">
+                  Estas requisições ainda apontam para o Storage do Supabase. Transfira os arquivos para a pasta{' '}
+                  <strong>Análises</strong> do Google Drive e substitua automaticamente pelo link do Drive.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleMigrateAllSupabase}
+                disabled={busyAction !== null}
+                className="px-4 py-2 text-xs font-semibold text-white bg-amber-600 rounded-md hover:bg-amber-700 disabled:bg-slate-400 whitespace-nowrap"
+              >
+                {busyAction === 'batch-mig-supabase'
+                  ? 'Migrando para o Drive...'
+                  : 'Migrar Todos para o Drive'}
+              </button>
+            </div>
+            <div className="overflow-x-auto bg-white">
+              <table className="min-w-full text-sm">
+                <thead className="bg-amber-50/70 border-b border-amber-200">
+                  <tr>
+                    <th className="py-2.5 px-4 text-left font-semibold text-slate-700">Req. Nº</th>
+                    <th className="py-2.5 px-4 text-left font-semibold text-slate-700">Estabelecimento</th>
+                    <th className="py-2.5 px-4 text-left font-semibold text-slate-700">Link Atual</th>
+                    <th className="py-2.5 px-4 text-right font-semibold text-slate-700">Ação</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {legacySupabaseReqs.slice(0, 25).map((req) => (
+                    <tr key={req.id} className="border-t border-slate-100 hover:bg-slate-50">
+                      <td className="py-2.5 px-4 font-mono text-slate-900">#{req.numero ?? req.id}</td>
+                      <td className="py-2.5 px-4 text-slate-800">{req.estabelecimento_nome}</td>
+                      <td className="py-2.5 px-4 text-xs text-amber-800 truncate max-w-xs">
+                        {req.laudo_url}
+                      </td>
+                      <td className="py-2.5 px-4 text-right">
+                        <button
+                          type="button"
+                          onClick={() => handleMigrateSingleSupabase(req)}
+                          disabled={busyAction !== null}
+                          className="px-3 py-1 text-xs font-semibold text-white bg-amber-600 rounded hover:bg-amber-700 disabled:bg-slate-400"
+                        >
+                          {busyAction === `mig-${req.id}` ? 'Migrando...' : 'Migrar para Drive'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
         {/* Recent Requisitions Drive Sync */}
         <div className="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
           <div className="p-6 border-b border-slate-200">
             <h2 className="text-lg font-semibold text-slate-900">
-              Requisições Recentes — Pastas Individuais e PDF no Drive
+              Requisições Recentes — Pastas Individuais, PDFs e Laudos no Drive
             </h2>
             <p className="text-xs text-slate-600">
-              Crie uma subpasta para cada requisição dentro de <strong>Requerimentos</strong> (com o PDF oficial) e uma subpasta correspondente dentro de <strong>Análises</strong> para guardar o laudo.
+              Cada requisição mantém seu PDF oficial na subpasta <strong>Requerimentos</strong> e o laudo/imagem na subpasta <strong>Análises</strong>, com acesso direto pelos botões abaixo.
             </p>
           </div>
 
@@ -1015,7 +1224,7 @@ export default function GoogleDriveManagerPage() {
                 <tr>
                   <th className="py-3 px-4 text-left font-semibold text-slate-700">Req. Nº</th>
                   <th className="py-3 px-4 text-left font-semibold text-slate-700">Estabelecimento / Amostra</th>
-                  <th className="py-3 px-4 text-left font-semibold text-slate-700">Pastas no Drive</th>
+                  <th className="py-3 px-4 text-left font-semibold text-slate-700">Arquivos e Pastas no Drive</th>
                   <th className="py-3 px-4 text-right font-semibold text-slate-700">Ações</th>
                 </tr>
               </thead>
@@ -1027,7 +1236,7 @@ export default function GoogleDriveManagerPage() {
                     </td>
                   </tr>
                 ) : (
-                  requisicoes.slice(0, 20).map((req) => (
+                  requisicoes.slice(0, 30).map((req) => (
                     <tr key={req.id} className="border-t border-slate-100 hover:bg-slate-50">
                       <td className="py-3 px-4 font-mono text-slate-900">
                         <Link href={`/historico/${req.id}`} className="text-blue-600 hover:underline">
@@ -1042,6 +1251,16 @@ export default function GoogleDriveManagerPage() {
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex flex-wrap gap-2">
+                          {isSafeDriveUrl(req.drive_req_pdf_url) && (
+                            <a
+                              href={req.drive_req_pdf_url!}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2.5 py-1 text-xs font-semibold bg-blue-600 text-white rounded hover:bg-blue-700"
+                            >
+                              PDF Req. (Drive)
+                            </a>
+                          )}
                           {isSafeDriveUrl(req.drive_req_folder_url) ? (
                             <a
                               href={req.drive_req_folder_url!}
@@ -1053,6 +1272,16 @@ export default function GoogleDriveManagerPage() {
                             </a>
                           ) : (
                             <span className="text-xs text-slate-400">Req. pendente</span>
+                          )}
+                          {isSafeDriveUrl(req.laudo_url) && (
+                            <a
+                              href={req.laudo_url!}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="px-2.5 py-1 text-xs font-semibold bg-emerald-600 text-white rounded hover:bg-emerald-700"
+                            >
+                              Laudo (Drive)
+                            </a>
                           )}
                           {isSafeDriveUrl(req.drive_analise_folder_url) && (
                             <a
@@ -1157,12 +1386,7 @@ export default function GoogleDriveManagerPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {explorerItems.map((item) => {
                 const isFolder = item.mimeType === DRIVE_FOLDER_MIME;
-                const safeLink =
-                  item.webViewLink && isSafeDriveUrl(item.webViewLink)
-                    ? item.webViewLink
-                    : isFolder
-                      ? buildDriveFolderUrl(item.id)
-                      : null;
+                const safeLink = isFolder ? buildDriveFolderUrl(item.id) : resolveDriveFileUrl(item);
 
                 return (
                   <div

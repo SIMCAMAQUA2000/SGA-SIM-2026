@@ -3,6 +3,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import Link from 'next/link';
 import {
   addDoc,
   collection,
@@ -35,6 +36,7 @@ import {
   ensureRequisicaoDriveFolders,
   extractDriveFolderId,
   isSafeDriveUrl,
+  resolveDriveFileUrl,
   uploadBlobToDriveFolder,
 } from '@/lib/googleDrive';
 import { generateRequisicaoPdfBlob } from '@/lib/pdfGenerator';
@@ -132,6 +134,13 @@ export default function FormularioRequisicao({ estabelecimentos }: FormularioPro
   const [syncDriveAfterSave, setSyncDriveAfterSave] = useState(true);
   const [connectingDrive, setConnectingDrive] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+  const [lastSavedLinks, setLastSavedLinks] = useState<{
+    reqId: string;
+    numero: number;
+    pdfUrl?: string | null;
+    reqFolderUrl?: string | null;
+    analiseFolderUrl?: string | null;
+  } | null>(null);
 
   const [grupoAnalise, setGrupoAnalise] = useState('ambas');
   const [parametrosSelecionados, setParametrosSelecionados] = useState(defaultParametrosState);
@@ -375,6 +384,16 @@ export default function FormularioRequisicao({ estabelecimentos }: FormularioPro
 
     setSubmitting(true);
     setFeedback(null);
+    setLastSavedLinks(null);
+
+    let activeDriveToken = driveAccessToken;
+    if (syncDriveAfterSave && !activeDriveToken) {
+      try {
+        activeDriveToken = await connectGoogleDrive();
+      } catch {
+        // Se o usuário cancelar ou o popup for bloqueado, ainda salvamos a requisição no banco
+      }
+    }
 
     // Garante o documento pai users/{uid} com merge antes da operação (não bloqueante em caso de cota)
     const profileRes = await ensureUserProfile(user);
@@ -533,7 +552,12 @@ export default function FormularioRequisicao({ estabelecimentos }: FormularioPro
       }
 
       let driveStatusNote = '';
-      if (syncDriveAfterSave && createdReqId && driveAccessToken) {
+      let savedDriveLinks: {
+        pdfUrl?: string | null;
+        reqFolderUrl?: string | null;
+        analiseFolderUrl?: string | null;
+      } = {};
+      if (syncDriveAfterSave && createdReqId && activeDriveToken) {
         try {
           let rootFolderId = DEFAULT_DRIVE_ROOT_FOLDER_ID;
           const cfgSnap = await getDoc(doc(db, 'configuracoes', 'drive')).catch(() => null);
@@ -545,7 +569,7 @@ export default function FormularioRequisicao({ estabelecimentos }: FormularioPro
           }
 
           const estFolders = await ensureEstablishmentDriveStructure(
-            driveAccessToken,
+            activeDriveToken,
             estabelecimento,
             rootFolderId
           );
@@ -566,7 +590,7 @@ export default function FormularioRequisicao({ estabelecimentos }: FormularioPro
             }).catch(() => {});
           }
 
-          const reqFolders = await ensureRequisicaoDriveFolders(driveAccessToken, estFolders, {
+          const reqFolders = await ensureRequisicaoDriveFolders(activeDriveToken, estFolders, {
             numero,
             tipo_analise: draftFields.tipo_analise,
             produto_nome: draftFields.produto_nome,
@@ -601,33 +625,51 @@ export default function FormularioRequisicao({ estabelecimentos }: FormularioPro
             medicoesFisico: fisicoList,
           });
 
-          await uploadBlobToDriveFolder(
-            driveAccessToken,
+          const uploadedPdf = await uploadBlobToDriveFolder(
+            activeDriveToken,
             reqFolders.drive_req_folder_id,
             filename,
             blob,
             'application/pdf'
           );
+          const pdfDriveUrl = resolveDriveFileUrl(uploadedPdf);
 
           await updateDoc(doc(db, 'requisicoes', createdReqId), {
             drive_req_folder_id: reqFolders.drive_req_folder_id,
             drive_req_folder_url: reqFolders.drive_req_folder_url,
+            drive_req_pdf_id: uploadedPdf.id,
+            drive_req_pdf_url: pdfDriveUrl,
+            drive_req_pdf_nome: sanitizeText(uploadedPdf.name || filename, 255),
             drive_analise_folder_id: reqFolders.drive_analise_folder_id,
             drive_analise_folder_url: reqFolders.drive_analise_folder_url,
             updated_at: serverTimestamp(),
           });
 
-          driveStatusNote = ` Pastas no Google Drive criadas e PDF "${filename}" enviado para Requerimentos.`;
+          savedDriveLinks = {
+            pdfUrl: pdfDriveUrl,
+            reqFolderUrl: reqFolders.drive_req_folder_url,
+            analiseFolderUrl: reqFolders.drive_analise_folder_url,
+          };
+
+          driveStatusNote = ` Pastas no Google Drive criadas e PDF "${filename}" salvo na pasta Requerimentos.`;
         } catch (driveErr: unknown) {
           if (driveErr instanceof DriveApiError && driveErr.code === 'TOKEN_EXPIRED') {
             clearDriveToken();
           }
           driveStatusNote =
-            ' (Aviso: o envio automático para o Google Drive não pôde ser concluído agora; você pode criar as pastas pela tela de Detalhes ou Google Drive.)';
+            ' (Aviso: o envio automático para o Google Drive não pôde ser concluído agora; abra os Detalhes da requisição para salvar o PDF no Drive.)';
         }
-      } else if (syncDriveAfterSave && !driveAccessToken) {
+      } else if (syncDriveAfterSave && !activeDriveToken) {
         driveStatusNote =
-          ' (Google Drive não conectado nesta sessão; conecte no menu Google Drive ou nos Detalhes da requisição para criar as pastas.)';
+          ' (Google Drive não conectado nesta sessão; abra os Detalhes da requisição ou o menu Google Drive para salvar o PDF na pasta.)';
+      }
+
+      if (createdReqId) {
+        setLastSavedLinks({
+          reqId: createdReqId,
+          numero,
+          ...savedDriveLinks,
+        });
       }
 
       setFeedback({
@@ -922,13 +964,53 @@ export default function FormularioRequisicao({ estabelecimentos }: FormularioPro
       {feedback && (
         <div
           role="alert"
-          className={`mt-4 rounded-md border p-4 text-sm ${
+          className={`mt-4 rounded-md border p-4 text-sm space-y-3 ${
             feedback.type === 'success'
               ? 'border-green-200 bg-green-50 text-green-800'
               : 'border-red-200 bg-red-50 text-red-700'
           }`}
         >
-          {feedback.text}
+          <p>{feedback.text}</p>
+          {feedback.type === 'success' && lastSavedLinks && (
+            <div className="flex flex-wrap gap-2 pt-1">
+              <Link
+                href={`/historico/${lastSavedLinks.reqId}`}
+                className="px-3 py-1.5 text-xs font-semibold bg-slate-900 text-white rounded hover:bg-slate-800"
+              >
+                Abrir Requisição Nº {lastSavedLinks.numero}
+              </Link>
+              {isSafeDriveUrl(lastSavedLinks.pdfUrl) && (
+                <a
+                  href={lastSavedLinks.pdfUrl!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1.5 text-xs font-semibold bg-blue-600 text-white rounded hover:bg-blue-700"
+                >
+                  Abrir PDF Salvo (Drive)
+                </a>
+              )}
+              {isSafeDriveUrl(lastSavedLinks.reqFolderUrl) && (
+                <a
+                  href={lastSavedLinks.reqFolderUrl!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1.5 text-xs font-semibold bg-white text-blue-700 border border-blue-300 rounded hover:bg-blue-50"
+                >
+                  Pasta Requerimentos
+                </a>
+              )}
+              {isSafeDriveUrl(lastSavedLinks.analiseFolderUrl) && (
+                <a
+                  href={lastSavedLinks.analiseFolderUrl!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-3 py-1.5 text-xs font-semibold bg-white text-emerald-700 border border-emerald-300 rounded hover:bg-emerald-50"
+                >
+                  Pasta Análises
+                </a>
+              )}
+            </div>
+          )}
         </div>
       )}
     </form>
