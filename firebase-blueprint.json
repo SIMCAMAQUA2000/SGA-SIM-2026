@@ -22,6 +22,51 @@
       },
       "required": ["role", "email", "created_at"]
     },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil do usuário autenticado vinculado aos contadores e documentos do sistema.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user"],
+          "maxLength": 20
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "last_login_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "email", "role", "created_at", "updated_at"]
+    },
     "Counter": {
       "title": "Counter",
       "description": "Contador sequencial por usuário para numeração de requisições e RNCs.",
@@ -374,6 +419,10 @@
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/Admin" },
       "description": "Lista de administradores autorizados."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfil do usuário autenticado (documento pai para subcoleções como counters)."
     },
     "/users/{userId}/counters/{counterName}": {
       "schema": { "$ref": "#/entities/Counter" },

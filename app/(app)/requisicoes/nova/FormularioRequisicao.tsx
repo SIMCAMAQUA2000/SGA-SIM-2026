@@ -9,14 +9,19 @@ import {
   doc,
   getDoc,
   getDocs,
+  limit,
   query,
   serverTimestamp,
   where,
 } from 'firebase/firestore';
 import {
   db,
+  ensureUserProfile,
+  getFriendlyFirestoreErrorMessage,
   getNextSequenceNumber,
+  getUtf8ByteLength,
   handleFirestoreError,
+  isQuotaExceededError,
   isUserAdmin,
   OperationType,
   sanitizeRequiredText,
@@ -104,7 +109,7 @@ export default function FormularioRequisicao({ estabelecimentos }: FormularioPro
   const [produtos, setProdutos] = useState<ProdutoComParametros[]>([]);
   const [loadingProdutos, setLoadingProdutos] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [message, setMessage] = useState('');
+  const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const [grupoAnalise, setGrupoAnalise] = useState('ambas');
   const [parametrosSelecionados, setParametrosSelecionados] = useState(defaultParametrosState);
@@ -119,8 +124,16 @@ export default function FormularioRequisicao({ estabelecimentos }: FormularioPro
       if (tipoAnalise === 'PRODUTO' && selectedEstabelecimentoId) {
         try {
           const q = isUserAdmin(user.email)
-            ? query(collection(db, 'produtos'), where('estabelecimento_id', '==', selectedEstabelecimentoId))
-            : query(collection(db, 'produtos'), where('ownerId', '==', user.uid));
+            ? query(
+                collection(db, 'produtos'),
+                where('estabelecimento_id', '==', selectedEstabelecimentoId),
+                limit(200)
+              )
+            : query(
+                collection(db, 'produtos'),
+                where('ownerId', '==', user.uid),
+                limit(200)
+              );
 
           const snap = await getDocs(q);
           if (!active) return;
@@ -130,10 +143,19 @@ export default function FormularioRequisicao({ estabelecimentos }: FormularioPro
             .sort((a, b) => (a.nome || '').localeCompare(b.nome || ''));
           setProdutos(list);
         } catch (error) {
+          if (isQuotaExceededError(error)) {
+            if (active) setFeedback({ type: 'error', text: getFriendlyFirestoreErrorMessage(error) });
+            return;
+          }
           try {
             handleFirestoreError(error, OperationType.LIST, 'produtos');
-          } catch {
-            if (active) setMessage('Falha ao carregar produtos.');
+          } catch (wrapped) {
+            if (active) {
+              setFeedback({
+                type: 'error',
+                text: getFriendlyFirestoreErrorMessage(wrapped),
+              });
+            }
           }
         } finally {
           if (active) setLoadingProdutos(false);
@@ -166,7 +188,20 @@ export default function FormularioRequisicao({ estabelecimentos }: FormularioPro
           setParametrosSelecionados(defaultParametrosState);
         }
       } catch (error) {
-        console.error('Erro ao buscar parâmetros padrão (ÁGUA):', error);
+        if (isQuotaExceededError(error)) {
+          if (active) setFeedback({ type: 'error', text: getFriendlyFirestoreErrorMessage(error) });
+          return;
+        }
+        try {
+          handleFirestoreError(error, OperationType.GET, `parametros_padrao/${docId}`);
+        } catch (wrapped) {
+          if (active) {
+            setFeedback({
+              type: 'error',
+              text: getFriendlyFirestoreErrorMessage(wrapped),
+            });
+          }
+        }
       }
     }
 
@@ -298,57 +333,185 @@ export default function FormularioRequisicao({ estabelecimentos }: FormularioPro
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!user) return;
-    setSubmitting(true);
-    setMessage('');
+    if (user.emailVerified === false) {
+      setFeedback({
+        type: 'error',
+        text: 'Sua conta precisa estar com e-mail verificado no Google para enviar requisições.',
+      });
+      return;
+    }
+    if (tipoAnalise !== 'PRODUTO' && tipoAnalise !== 'AGUA') {
+      setFeedback({ type: 'error', text: 'Selecione o tipo de análise.' });
+      return;
+    }
 
     const estabelecimento = estabelecimentos.find((est) => est.id === selectedEstabelecimentoId);
     if (!estabelecimento) {
-      setMessage('Selecione um estabelecimento válido.');
+      setFeedback({ type: 'error', text: 'Selecione um estabelecimento válido.' });
+      return;
+    }
+
+    setSubmitting(true);
+    setFeedback(null);
+
+    // Garante o documento pai users/{uid} com merge antes da operação (não bloqueante em caso de cota)
+    const profileRes = await ensureUserProfile(user);
+
+    const paramSet = tipoAnalise === 'AGUA' ? TODOS_PARAMETROS_AGUA : TODOS_PARAMETROS_PRODUTO;
+    const sanitizedParams: { [key: string]: boolean } = {};
+    Object.keys(paramSet).forEach((key) => {
+      sanitizedParams[key] = Boolean(parametrosSelecionados[key]);
+    });
+
+    const produtoIdVal = tipoAnalise === 'PRODUTO' && selectedProdutoId ? selectedProdutoId : null;
+    const produtoNomeVal =
+      tipoAnalise === 'PRODUTO' && produtoSelecionadoInfo
+        ? sanitizeText(produtoSelecionadoInfo.nome, 200)
+        : null;
+
+    const draftFields = {
+      tipo_analise: tipoAnalise as 'PRODUTO' | 'AGUA',
+      estabelecimento_id: selectedEstabelecimentoId,
+      estabelecimento_nome: sanitizeRequiredText(estabelecimento.nome, 200) || 'Estabelecimento',
+      estabelecimento_numero_sim: sanitizeText(estabelecimento.numero_sim, 50),
+      estabelecimento_cnpj_cpf: sanitizeText(estabelecimento.cnpj_cpf, 30),
+      estabelecimento_endereco: sanitizeText(estabelecimento.endereco, 300),
+      produto_id: produtoIdVal,
+      produto_nome: produtoNomeVal,
+      status: 'Pendente' as const,
+      laudo_url: null as string | null,
+      laudo_nome: null as string | null,
+      has_laudo_arquivo: false,
+      data_coleta: sanitizeText(dataColeta, 30),
+      hora_coleta: sanitizeText(horaColeta, 20),
+      mes_referencia: sanitizeText(mesReferencia, 50),
+      numero_lacre: sanitizeText(numeroLacre, 50),
+      observacoes: sanitizeText(observacoes, 2000),
+      data_producao_lote: sanitizeText(dataProducaoLote, 100),
+      tipo_produto_temperatura: sanitizeText(tipoProdutoTemperatura, 50),
+      email_envio_laudo: sanitizeText(emailLaudo, 200),
+      data_validade: sanitizeText(dataValidade, 30),
+      temp_produto: sanitizeText(tempProduto, 30),
+      temp_ambiente: sanitizeText(tempAmbiente, 30),
+      parametros: sanitizedParams,
+      ownerId: user.uid,
+    };
+
+    const validateFields = (num: number): string[] => {
+      const idRe = /^[a-zA-Z0-9_\-]+$/;
+      const bad: string[] = [];
+      if (!Number.isInteger(num) || num < 1) bad.push('numero');
+      if (draftFields.tipo_analise !== 'PRODUTO' && draftFields.tipo_analise !== 'AGUA') {
+        bad.push('tipo_analise');
+      }
+      if (!idRe.test(draftFields.estabelecimento_id)) bad.push('estabelecimento_id');
+      if (
+        !draftFields.estabelecimento_nome ||
+        getUtf8ByteLength(draftFields.estabelecimento_nome) > 200
+      ) {
+        bad.push('estabelecimento_nome');
+      }
+      const optionalStringLimits: Array<[keyof typeof draftFields, number]> = [
+        ['estabelecimento_numero_sim', 50],
+        ['estabelecimento_cnpj_cpf', 30],
+        ['estabelecimento_endereco', 300],
+        ['produto_id', 128],
+        ['produto_nome', 200],
+        ['laudo_url', 2000],
+        ['laudo_nome', 255],
+        ['data_coleta', 30],
+        ['hora_coleta', 20],
+        ['mes_referencia', 50],
+        ['numero_lacre', 50],
+        ['observacoes', 2000],
+        ['data_producao_lote', 100],
+        ['tipo_produto_temperatura', 50],
+        ['email_envio_laudo', 200],
+        ['data_validade', 30],
+        ['temp_produto', 30],
+        ['temp_ambiente', 30],
+      ];
+      for (const [field, maxLen] of optionalStringLimits) {
+        const val = draftFields[field];
+        if (val !== null && (typeof val !== 'string' || getUtf8ByteLength(val) > maxLen)) {
+          bad.push(String(field));
+        }
+      }
+      if (draftFields.produto_id && !idRe.test(draftFields.produto_id)) {
+        bad.push('produto_id:regex');
+      }
+      if (draftFields.status !== 'Pendente') bad.push('status');
+      if (typeof draftFields.has_laudo_arquivo !== 'boolean') bad.push('has_laudo_arquivo');
+      if (!idRe.test(draftFields.ownerId)) bad.push('ownerId');
+      for (const [pk, pv] of Object.entries(draftFields.parametros)) {
+        if (!(pk in allParametroKeys) || typeof pv !== 'boolean') {
+          bad.push(`param:${pk}`);
+        }
+      }
+      return bad;
+    };
+
+    const preflightBad = validateFields(1);
+    if (preflightBad.length > 0) {
       setSubmitting(false);
+      setFeedback({
+        type: 'error',
+        text: `Verifique os campos antes do envio: ${preflightBad.join(', ')}`,
+      });
       return;
     }
 
     try {
-      const numero = await getNextSequenceNumber(user.uid, 'requisicoes');
+      const rawNumero = await getNextSequenceNumber(user.uid, 'requisicoes');
+      const numero = Math.max(1, Math.floor(rawNumero));
 
-      const paramSet = tipoAnalise === 'AGUA' ? TODOS_PARAMETROS_AGUA : TODOS_PARAMETROS_PRODUTO;
-      const sanitizedParams: { [key: string]: boolean } = {};
-      Object.keys(paramSet).forEach((key) => {
-        sanitizedParams[key] = Boolean(parametrosSelecionados[key]);
-      });
-
-      await addDoc(collection(db, 'requisicoes'), {
+      const payload = {
         numero,
-        tipo_analise: tipoAnalise,
-        estabelecimento_id: selectedEstabelecimentoId,
-        estabelecimento_nome: sanitizeRequiredText(estabelecimento.nome, 200),
-        estabelecimento_numero_sim: sanitizeText(estabelecimento.numero_sim, 50),
-        estabelecimento_cnpj_cpf: sanitizeText(estabelecimento.cnpj_cpf, 30),
-        estabelecimento_endereco: sanitizeText(estabelecimento.endereco, 300),
-        produto_id: selectedProdutoId || null,
-        produto_nome: produtoSelecionadoInfo ? sanitizeText(produtoSelecionadoInfo.nome, 200) : null,
-        status: 'Pendente',
-        laudo_url: null,
-        laudo_nome: null,
-        has_laudo_arquivo: false,
-        data_coleta: sanitizeText(dataColeta, 30),
-        hora_coleta: sanitizeText(horaColeta, 20),
-        mes_referencia: sanitizeText(mesReferencia, 50),
-        numero_lacre: sanitizeText(numeroLacre, 50),
-        observacoes: sanitizeText(observacoes, 2000),
-        data_producao_lote: sanitizeText(dataProducaoLote, 100),
-        tipo_produto_temperatura: sanitizeText(tipoProdutoTemperatura, 50),
-        email_envio_laudo: sanitizeText(emailLaudo, 200),
-        data_validade: sanitizeText(dataValidade, 30),
-        temp_produto: sanitizeText(tempProduto, 30),
-        temp_ambiente: sanitizeText(tempAmbiente, 30),
-        parametros: sanitizedParams,
-        ownerId: user.uid,
+        ...draftFields,
         created_at: serverTimestamp(),
         updated_at: serverTimestamp(),
-      });
+      };
 
-      setMessage(`Requisição Nº ${numero} enviada com sucesso!`);
+      try {
+        await addDoc(collection(db, 'requisicoes'), payload);
+      } catch (writeErr: unknown) {
+        if (isQuotaExceededError(writeErr)) {
+          setFeedback({ type: 'error', text: getFriendlyFirestoreErrorMessage(writeErr) });
+          return;
+        }
+        let diagSummary = '';
+        try {
+          const badFields = validateFields(numero);
+          const [estSnapCheck, prodSnapCheck, userSnapCheck] = await Promise.all([
+            getDoc(doc(db, 'estabelecimentos', selectedEstabelecimentoId)).catch(() => null),
+            produtoIdVal
+              ? getDoc(doc(db, 'produtos', produtoIdVal)).catch(() => null)
+              : Promise.resolve(null),
+            getDoc(doc(db, 'users', user.uid)).catch(() => null),
+          ]);
+          const estOwnerOk = estSnapCheck?.exists()
+            ? estSnapCheck.data()?.ownerId === user.uid
+            : false;
+          diagSummary = ` (Diagnóstico: num=${numero}, perfilSync=${profileRes.ok ? 'ok' : profileRes.error || 'falha'}, userDoc=${userSnapCheck ? userSnapCheck.exists() : '?'}, est=${estSnapCheck ? estSnapCheck.exists() : '?'}, dono=${estOwnerOk}, prod=${produtoIdVal ? (prodSnapCheck ? prodSnapCheck.exists() : '?') : 'n/a'}, bad=${badFields.join('|') || 'none'})`;
+          console.warn(`[requisicao/create diag]${diagSummary}`);
+        } catch {
+          // ignore diagnostic failure
+        }
+        try {
+          handleFirestoreError(writeErr, OperationType.CREATE, 'requisicoes');
+        } catch (wrapped) {
+          setFeedback({
+            type: 'error',
+            text: `${getFriendlyFirestoreErrorMessage(wrapped)}${diagSummary}`,
+          });
+        }
+        return;
+      }
+
+      setFeedback({
+        type: 'success',
+        text: `Requisição Nº ${numero} enviada com sucesso!`,
+      });
       setTipoAnalise('');
       setSelectedEstabelecimentoId('');
       setEmailLaudoOverride(null);
@@ -367,10 +530,17 @@ export default function FormularioRequisicao({ estabelecimentos }: FormularioPro
       setTempProduto('');
       setTempAmbiente('');
     } catch (error: unknown) {
+      if (isQuotaExceededError(error)) {
+        setFeedback({ type: 'error', text: getFriendlyFirestoreErrorMessage(error) });
+        return;
+      }
       try {
-        handleFirestoreError(error, OperationType.CREATE, 'requisicoes');
+        handleFirestoreError(error, OperationType.WRITE, `users/${user.uid}/counters/requisicoes`);
       } catch (wrapped) {
-        setMessage(`Erro ao enviar requisição: ${wrapped instanceof Error ? wrapped.message : String(wrapped)}`);
+        setFeedback({
+          type: 'error',
+          text: getFriendlyFirestoreErrorMessage(wrapped),
+        });
       }
     } finally {
       setSubmitting(false);
@@ -544,7 +714,18 @@ export default function FormularioRequisicao({ estabelecimentos }: FormularioPro
           {submitting ? 'Enviando...' : 'Enviar Requisição'}
         </button>
       </div>
-      {message && <p className="text-center text-sm text-gray-600 mt-4">{message}</p>}
+      {feedback && (
+        <div
+          role="alert"
+          className={`mt-4 rounded-md border p-4 text-sm ${
+            feedback.type === 'success'
+              ? 'border-green-200 bg-green-50 text-green-800'
+              : 'border-red-200 bg-red-50 text-red-700'
+          }`}
+        >
+          {feedback.text}
+        </div>
+      )}
     </form>
   );
 }

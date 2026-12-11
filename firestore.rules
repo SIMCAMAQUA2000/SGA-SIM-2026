@@ -25,27 +25,24 @@ service cloud.firestore {
     }
 
     function isVerified() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() &&
+        'email_verified' in request.auth.token &&
+        request.auth.token.email_verified == true;
     }
 
     function isAdminEmail() {
-      return isVerified() && request.auth.token.email == 'sim.agricultura.camaqua.rs@gmail.com';
+      return isVerified() &&
+        'email' in request.auth.token &&
+        request.auth.token.email is string &&
+        request.auth.token.email.lower() == 'sim.agricultura.camaqua.rs@gmail.com';
+    }
+
+    function isAdminDoc() {
+      return isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
     }
 
     function isAdmin() {
-      return isAdminEmail() || (isVerified() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
-    }
-
-    function isOptionalString(data, field, maxLen) {
-      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
-    }
-
-    function isOptionalBool(data, field) {
-      return !(field in data) || data[field] == null || data[field] is bool;
-    }
-
-    function isOptBoolKey(m, key) {
-      return !(key in m) || m[key] is bool;
+      return isAdminEmail() || isAdminDoc();
     }
 
     function isValidProdutoParametros(m) {
@@ -59,26 +56,26 @@ service cloud.firestore {
           'analise_relacao_umidade_proteina', 'analise_salmonella_sp_25g', 'analise_salmonella_spp',
           'analise_teor_de_calcio', 'analise_umidade'
         ]) &&
-        isOptBoolKey(m, 'analise_acidez') &&
-        isOptBoolKey(m, 'analise_acido_sorbico') &&
-        isOptBoolKey(m, 'analise_aerobios_mesofilos') &&
-        isOptBoolKey(m, 'analise_bolores_e_leveduras') &&
-        isOptBoolKey(m, 'analise_cloretos') &&
-        isOptBoolKey(m, 'analise_clostridium_perfringens') &&
-        isOptBoolKey(m, 'analise_enterobacteriaceae') &&
-        isOptBoolKey(m, 'analise_escherichia_coli') &&
-        isOptBoolKey(m, 'analise_estafilococos_coagulase') &&
-        isOptBoolKey(m, 'analise_gordura') &&
-        isOptBoolKey(m, 'analise_listeria_monocytogenes') &&
-        isOptBoolKey(m, 'analise_nitratos') &&
-        isOptBoolKey(m, 'analise_nitritos') &&
-        isOptBoolKey(m, 'analise_proteinas') &&
-        isOptBoolKey(m, 'analise_reacao_amido') &&
-        isOptBoolKey(m, 'analise_relacao_umidade_proteina') &&
-        isOptBoolKey(m, 'analise_salmonella_sp_25g') &&
-        isOptBoolKey(m, 'analise_salmonella_spp') &&
-        isOptBoolKey(m, 'analise_teor_de_calcio') &&
-        isOptBoolKey(m, 'analise_umidade');
+        (!('analise_acidez' in m) || m.analise_acidez is bool) &&
+        (!('analise_acido_sorbico' in m) || m.analise_acido_sorbico is bool) &&
+        (!('analise_aerobios_mesofilos' in m) || m.analise_aerobios_mesofilos is bool) &&
+        (!('analise_bolores_e_leveduras' in m) || m.analise_bolores_e_leveduras is bool) &&
+        (!('analise_cloretos' in m) || m.analise_cloretos is bool) &&
+        (!('analise_clostridium_perfringens' in m) || m.analise_clostridium_perfringens is bool) &&
+        (!('analise_enterobacteriaceae' in m) || m.analise_enterobacteriaceae is bool) &&
+        (!('analise_escherichia_coli' in m) || m.analise_escherichia_coli is bool) &&
+        (!('analise_estafilococos_coagulase' in m) || m.analise_estafilococos_coagulase is bool) &&
+        (!('analise_gordura' in m) || m.analise_gordura is bool) &&
+        (!('analise_listeria_monocytogenes' in m) || m.analise_listeria_monocytogenes is bool) &&
+        (!('analise_nitratos' in m) || m.analise_nitratos is bool) &&
+        (!('analise_nitritos' in m) || m.analise_nitritos is bool) &&
+        (!('analise_proteinas' in m) || m.analise_proteinas is bool) &&
+        (!('analise_reacao_amido' in m) || m.analise_reacao_amido is bool) &&
+        (!('analise_relacao_umidade_proteina' in m) || m.analise_relacao_umidade_proteina is bool) &&
+        (!('analise_salmonella_sp_25g' in m) || m.analise_salmonella_sp_25g is bool) &&
+        (!('analise_salmonella_spp' in m) || m.analise_salmonella_spp is bool) &&
+        (!('analise_teor_de_calcio' in m) || m.analise_teor_de_calcio is bool) &&
+        (!('analise_umidade' in m) || m.analise_umidade is bool);
     }
 
     function isValidAguaParametros(m) {
@@ -88,14 +85,14 @@ service cloud.firestore {
           'analise_dureza_total', 'analise_ferro', 'analise_solidos_dissolvidos_totais',
           'analise_turbidez', 'analise_ph'
         ]) &&
-        isOptBoolKey(m, 'analise_coliformes_totais') &&
-        isOptBoolKey(m, 'analise_escherichia_coli') &&
-        isOptBoolKey(m, 'analise_cor_aparente') &&
-        isOptBoolKey(m, 'analise_dureza_total') &&
-        isOptBoolKey(m, 'analise_ferro') &&
-        isOptBoolKey(m, 'analise_solidos_dissolvidos_totais') &&
-        isOptBoolKey(m, 'analise_turbidez') &&
-        isOptBoolKey(m, 'analise_ph');
+        (!('analise_coliformes_totais' in m) || m.analise_coliformes_totais is bool) &&
+        (!('analise_escherichia_coli' in m) || m.analise_escherichia_coli is bool) &&
+        (!('analise_cor_aparente' in m) || m.analise_cor_aparente is bool) &&
+        (!('analise_dureza_total' in m) || m.analise_dureza_total is bool) &&
+        (!('analise_ferro' in m) || m.analise_ferro is bool) &&
+        (!('analise_solidos_dissolvidos_totais' in m) || m.analise_solidos_dissolvidos_totais is bool) &&
+        (!('analise_turbidez' in m) || m.analise_turbidez is bool) &&
+        (!('analise_ph' in m) || m.analise_ph is bool);
     }
 
     function isValidRequisicaoParametros(m) {
@@ -110,41 +107,49 @@ service cloud.firestore {
           'analise_teor_de_calcio', 'analise_umidade',
           'analise_coliformes_totais', 'analise_cor_aparente', 'analise_dureza_total',
           'analise_ferro', 'analise_solidos_dissolvidos_totais', 'analise_turbidez', 'analise_ph'
-        ]) &&
-        isOptBoolKey(m, 'analise_acidez') &&
-        isOptBoolKey(m, 'analise_acido_sorbico') &&
-        isOptBoolKey(m, 'analise_aerobios_mesofilos') &&
-        isOptBoolKey(m, 'analise_bolores_e_leveduras') &&
-        isOptBoolKey(m, 'analise_cloretos') &&
-        isOptBoolKey(m, 'analise_clostridium_perfringens') &&
-        isOptBoolKey(m, 'analise_enterobacteriaceae') &&
-        isOptBoolKey(m, 'analise_escherichia_coli') &&
-        isOptBoolKey(m, 'analise_estafilococos_coagulase') &&
-        isOptBoolKey(m, 'analise_gordura') &&
-        isOptBoolKey(m, 'analise_listeria_monocytogenes') &&
-        isOptBoolKey(m, 'analise_nitratos') &&
-        isOptBoolKey(m, 'analise_nitritos') &&
-        isOptBoolKey(m, 'analise_proteinas') &&
-        isOptBoolKey(m, 'analise_reacao_amido') &&
-        isOptBoolKey(m, 'analise_relacao_umidade_proteina') &&
-        isOptBoolKey(m, 'analise_salmonella_sp_25g') &&
-        isOptBoolKey(m, 'analise_salmonella_spp') &&
-        isOptBoolKey(m, 'analise_teor_de_calcio') &&
-        isOptBoolKey(m, 'analise_umidade') &&
-        isOptBoolKey(m, 'analise_coliformes_totais') &&
-        isOptBoolKey(m, 'analise_cor_aparente') &&
-        isOptBoolKey(m, 'analise_dureza_total') &&
-        isOptBoolKey(m, 'analise_ferro') &&
-        isOptBoolKey(m, 'analise_solidos_dissolvidos_totais') &&
-        isOptBoolKey(m, 'analise_turbidez') &&
-        isOptBoolKey(m, 'analise_ph');
+        ]);
+    }
+
+    function produtoExists(prodId) {
+      return exists(/databases/$(database)/documents/produtos/$(prodId));
+    }
+
+    function hasValidOptionalProduto(data) {
+      return !('produto_id' in data) ||
+        data.produto_id == null ||
+        data.produto_id == '' ||
+        (isValidId(data.produto_id) && produtoExists(data.produto_id));
+    }
+
+    function isEstabelecimentoOwner(estData) {
+      return 'ownerId' in estData && estData.ownerId == request.auth.uid;
+    }
+
+    function canAccessEstabelecimento(estId) {
+      return exists(/databases/$(database)/documents/estabelecimentos/$(estId)) &&
+        (isAdminEmail() ||
+          isEstabelecimentoOwner(get(/databases/$(database)/documents/estabelecimentos/$(estId)).data) ||
+          isAdminDoc());
     }
 
     // --- Validation Blueprints ---
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'email', 'role', 'created_at', 'updated_at']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'role', 'created_at', 'updated_at', 'last_login_at']) &&
+        isValidId(data.uid) &&
+        data.email is string && data.email.size() >= 3 && data.email.size() <= 200 &&
+        (!('displayName' in data) || data.displayName == null || (data.displayName is string && data.displayName.size() <= 200)) &&
+        (!('photoURL' in data) || data.photoURL == null || (data.photoURL is string && data.photoURL.size() <= 1000)) &&
+        data.role is string && data.role == 'user' &&
+        data.created_at is timestamp &&
+        data.updated_at is timestamp &&
+        (!('last_login_at' in data) || data.last_login_at == null || data.last_login_at is timestamp);
+    }
+
     function isValidCounter(data) {
       return data.keys().hasAll(['count', 'ownerId', 'updated_at']) &&
         data.keys().hasOnly(['count', 'ownerId', 'updated_at']) &&
-        data.count is int && data.count >= 1 &&
+        data.count is int && data.count >= 1 && data.count <= 10000000 &&
         isValidId(data.ownerId) &&
         data.updated_at is timestamp;
     }
@@ -153,11 +158,11 @@ service cloud.firestore {
       return data.keys().hasAll(['nome', 'ownerId', 'created_at', 'updated_at']) &&
         data.keys().hasOnly(['nome', 'cnpj_cpf', 'numero_sim', 'endereco', 'email_laudo', 'email_cobranca', 'ownerId', 'created_at', 'updated_at']) &&
         data.nome is string && data.nome.size() >= 1 && data.nome.size() <= 200 &&
-        isOptionalString(data, 'cnpj_cpf', 30) &&
-        isOptionalString(data, 'numero_sim', 50) &&
-        isOptionalString(data, 'endereco', 300) &&
-        isOptionalString(data, 'email_laudo', 200) &&
-        isOptionalString(data, 'email_cobranca', 200) &&
+        (!('cnpj_cpf' in data) || data.cnpj_cpf == null || (data.cnpj_cpf is string && data.cnpj_cpf.size() <= 30)) &&
+        (!('numero_sim' in data) || data.numero_sim == null || (data.numero_sim is string && data.numero_sim.size() <= 50)) &&
+        (!('endereco' in data) || data.endereco == null || (data.endereco is string && data.endereco.size() <= 300)) &&
+        (!('email_laudo' in data) || data.email_laudo == null || (data.email_laudo is string && data.email_laudo.size() <= 200)) &&
+        (!('email_cobranca' in data) || data.email_cobranca == null || (data.email_cobranca is string && data.email_cobranca.size() <= 200)) &&
         isValidId(data.ownerId) &&
         data.created_at is timestamp &&
         data.updated_at is timestamp;
@@ -200,26 +205,26 @@ service cloud.firestore {
         data.tipo_analise is string && data.tipo_analise in ['PRODUTO', 'AGUA'] &&
         isValidId(data.estabelecimento_id) &&
         data.estabelecimento_nome is string && data.estabelecimento_nome.size() >= 1 && data.estabelecimento_nome.size() <= 200 &&
-        isOptionalString(data, 'estabelecimento_numero_sim', 50) &&
-        isOptionalString(data, 'estabelecimento_cnpj_cpf', 30) &&
-        isOptionalString(data, 'estabelecimento_endereco', 300) &&
-        isOptionalString(data, 'produto_id', 128) &&
-        isOptionalString(data, 'produto_nome', 200) &&
+        (!('estabelecimento_numero_sim' in data) || data.estabelecimento_numero_sim == null || (data.estabelecimento_numero_sim is string && data.estabelecimento_numero_sim.size() <= 50)) &&
+        (!('estabelecimento_cnpj_cpf' in data) || data.estabelecimento_cnpj_cpf == null || (data.estabelecimento_cnpj_cpf is string && data.estabelecimento_cnpj_cpf.size() <= 30)) &&
+        (!('estabelecimento_endereco' in data) || data.estabelecimento_endereco == null || (data.estabelecimento_endereco is string && data.estabelecimento_endereco.size() <= 300)) &&
+        (!('produto_id' in data) || data.produto_id == null || (data.produto_id is string && data.produto_id.size() <= 128)) &&
+        (!('produto_nome' in data) || data.produto_nome == null || (data.produto_nome is string && data.produto_nome.size() <= 200)) &&
         data.status is string && data.status in ['Pendente', 'Conforme', 'Não Conforme'] &&
-        isOptionalString(data, 'laudo_url', 2000) &&
-        isOptionalString(data, 'laudo_nome', 255) &&
-        isOptionalBool(data, 'has_laudo_arquivo') &&
-        isOptionalString(data, 'data_coleta', 30) &&
-        isOptionalString(data, 'hora_coleta', 20) &&
-        isOptionalString(data, 'mes_referencia', 50) &&
-        isOptionalString(data, 'numero_lacre', 50) &&
-        isOptionalString(data, 'observacoes', 2000) &&
-        isOptionalString(data, 'data_producao_lote', 100) &&
-        isOptionalString(data, 'tipo_produto_temperatura', 50) &&
-        isOptionalString(data, 'email_envio_laudo', 200) &&
-        isOptionalString(data, 'data_validade', 30) &&
-        isOptionalString(data, 'temp_produto', 30) &&
-        isOptionalString(data, 'temp_ambiente', 30) &&
+        (!('laudo_url' in data) || data.laudo_url == null || (data.laudo_url is string && data.laudo_url.size() <= 2000)) &&
+        (!('laudo_nome' in data) || data.laudo_nome == null || (data.laudo_nome is string && data.laudo_nome.size() <= 255)) &&
+        (!('has_laudo_arquivo' in data) || data.has_laudo_arquivo == null || data.has_laudo_arquivo is bool) &&
+        (!('data_coleta' in data) || data.data_coleta == null || (data.data_coleta is string && data.data_coleta.size() <= 30)) &&
+        (!('hora_coleta' in data) || data.hora_coleta == null || (data.hora_coleta is string && data.hora_coleta.size() <= 20)) &&
+        (!('mes_referencia' in data) || data.mes_referencia == null || (data.mes_referencia is string && data.mes_referencia.size() <= 50)) &&
+        (!('numero_lacre' in data) || data.numero_lacre == null || (data.numero_lacre is string && data.numero_lacre.size() <= 50)) &&
+        (!('observacoes' in data) || data.observacoes == null || (data.observacoes is string && data.observacoes.size() <= 2000)) &&
+        (!('data_producao_lote' in data) || data.data_producao_lote == null || (data.data_producao_lote is string && data.data_producao_lote.size() <= 100)) &&
+        (!('tipo_produto_temperatura' in data) || data.tipo_produto_temperatura == null || (data.tipo_produto_temperatura is string && data.tipo_produto_temperatura.size() <= 50)) &&
+        (!('email_envio_laudo' in data) || data.email_envio_laudo == null || (data.email_envio_laudo is string && data.email_envio_laudo.size() <= 200)) &&
+        (!('data_validade' in data) || data.data_validade == null || (data.data_validade is string && data.data_validade.size() <= 30)) &&
+        (!('temp_produto' in data) || data.temp_produto == null || (data.temp_produto is string && data.temp_produto.size() <= 30)) &&
+        (!('temp_ambiente' in data) || data.temp_ambiente == null || (data.temp_ambiente is string && data.temp_ambiente.size() <= 30)) &&
         isValidRequisicaoParametros(data.parametros) &&
         isValidId(data.ownerId) &&
         data.created_at is timestamp &&
@@ -243,8 +248,8 @@ service cloud.firestore {
         data.keys().hasOnly(['requisicao_id', 'numero', 'descricao_nao_conformidade', 'acoes_corretivas', 'ownerId', 'created_at', 'updated_at']) &&
         isValidId(data.requisicao_id) &&
         data.numero is int && data.numero >= 1 &&
-        isOptionalString(data, 'descricao_nao_conformidade', 10000) &&
-        isOptionalString(data, 'acoes_corretivas', 10000) &&
+        (!('descricao_nao_conformidade' in data) || data.descricao_nao_conformidade == null || (data.descricao_nao_conformidade is string && data.descricao_nao_conformidade.size() <= 10000)) &&
+        (!('acoes_corretivas' in data) || data.acoes_corretivas == null || (data.acoes_corretivas is string && data.acoes_corretivas.size() <= 10000)) &&
         isValidId(data.ownerId) &&
         data.created_at is timestamp &&
         data.updated_at is timestamp;
@@ -252,8 +257,31 @@ service cloud.firestore {
 
     // --- Collection Rules ---
     match /admins/{userId} {
-      allow get: if isVerified() && isValidId(userId) && (request.auth.uid == userId || isAdminEmail());
+      allow get: if isVerified() && isValidId(userId) && (isAdminEmail() || request.auth.uid == userId);
       allow list, create, update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isVerified() && (isAdminEmail() || existing().uid == request.auth.uid);
+      allow create: if isVerified() && isValidId(userId) &&
+        request.auth.uid == userId &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().role == 'user' &&
+        incoming().created_at == request.time &&
+        incoming().updated_at == request.time &&
+        (!('last_login_at' in incoming()) || incoming().last_login_at == null || incoming().last_login_at == request.time);
+      allow update: if isVerified() && isValidId(userId) &&
+        (request.auth.uid == userId || isAdmin()) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().role == existing().role &&
+        incoming().created_at == existing().created_at &&
+        incoming().updated_at == request.time &&
+        (!('last_login_at' in incoming()) || incoming().last_login_at == null || incoming().last_login_at == request.time || incoming().last_login_at == existing().last_login_at) &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['email', 'displayName', 'photoURL', 'updated_at', 'last_login_at']);
+      allow delete: if false;
     }
 
     match /users/{userId}/counters/{counterName} {
@@ -263,20 +291,20 @@ service cloud.firestore {
         isValidCounter(incoming()) &&
         request.auth.uid == userId &&
         incoming().ownerId == request.auth.uid &&
-        incoming().count == 1 &&
+        incoming().count >= 1 &&
         incoming().updated_at == request.time;
       allow update: if isVerified() && isValidId(userId) && isValidId(counterName) &&
         isValidCounter(incoming()) &&
         (request.auth.uid == userId || isAdmin()) &&
         incoming().ownerId == existing().ownerId &&
-        incoming().count == existing().count + 1 &&
+        incoming().count >= existing().count + 1 &&
         incoming().updated_at == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['count', 'updated_at']);
     }
 
     match /estabelecimentos/{estabelecimentoId} {
-      allow get: if isVerified() && isValidId(estabelecimentoId) && (existing().ownerId == request.auth.uid || isAdmin());
-      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdminEmail());
+      allow get: if isVerified() && isValidId(estabelecimentoId) && (resource == null || isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isVerified() && (isAdminEmail() || existing().ownerId == request.auth.uid);
       allow create: if isVerified() && isValidId(estabelecimentoId) &&
         isValidEstabelecimento(incoming()) &&
         incoming().ownerId == request.auth.uid &&
@@ -284,27 +312,26 @@ service cloud.firestore {
         incoming().updated_at == request.time;
       allow update: if isVerified() && isValidId(estabelecimentoId) &&
         isValidEstabelecimento(incoming()) &&
-        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        (isAdmin() || existing().ownerId == request.auth.uid) &&
         incoming().ownerId == existing().ownerId &&
         incoming().created_at == existing().created_at &&
         incoming().updated_at == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'cnpj_cpf', 'numero_sim', 'endereco', 'email_laudo', 'email_cobranca', 'updated_at']);
-      allow delete: if isVerified() && isValidId(estabelecimentoId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow delete: if isVerified() && isValidId(estabelecimentoId) && (isAdmin() || existing().ownerId == request.auth.uid);
     }
 
     match /produtos/{produtoId} {
-      allow get: if isVerified() && isValidId(produtoId) && (existing().ownerId == request.auth.uid || isAdmin());
-      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdminEmail());
+      allow get: if isVerified() && isValidId(produtoId) && (resource == null || isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isVerified() && (isAdminEmail() || existing().ownerId == request.auth.uid);
       allow create: if isVerified() && isValidId(produtoId) &&
         isValidProduto(incoming()) &&
         incoming().ownerId == request.auth.uid &&
         incoming().created_at == request.time &&
         incoming().updated_at == request.time &&
-        exists(/databases/$(database)/documents/estabelecimentos/$(incoming().estabelecimento_id)) &&
-        (get(/databases/$(database)/documents/estabelecimentos/$(incoming().estabelecimento_id)).data.ownerId == request.auth.uid || isAdmin());
+        canAccessEstabelecimento(incoming().estabelecimento_id);
       allow update: if isVerified() && isValidId(produtoId) &&
         isValidProduto(incoming()) &&
-        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        (isAdmin() || existing().ownerId == request.auth.uid) &&
         incoming().ownerId == existing().ownerId &&
         incoming().estabelecimento_id == existing().estabelecimento_id &&
         incoming().created_at == existing().created_at &&
@@ -314,12 +341,12 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly(['parametros', 'updated_at']) ||
           (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'numero_registro', 'parametros', 'updated_at']))
         );
-      allow delete: if isVerified() && isValidId(produtoId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow delete: if isVerified() && isValidId(produtoId) && (isAdmin() || existing().ownerId == request.auth.uid);
     }
 
     match /parametros_padrao/{paramId} {
-      allow get: if isVerified() && isValidId(paramId) && (existing().ownerId == request.auth.uid || isAdmin());
-      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdminEmail());
+      allow get: if isVerified() && isValidId(paramId) && (resource == null || isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isVerified() && (isAdminEmail() || existing().ownerId == request.auth.uid);
       allow create: if isVerified() && isValidId(paramId) &&
         isValidParametrosPadrao(incoming()) &&
         incoming().ownerId == request.auth.uid &&
@@ -327,7 +354,7 @@ service cloud.firestore {
         incoming().updated_at == request.time;
       allow update: if isVerified() && isValidId(paramId) &&
         isValidParametrosPadrao(incoming()) &&
-        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        (isAdmin() || existing().ownerId == request.auth.uid) &&
         incoming().ownerId == existing().ownerId &&
         incoming().tipo_analise == existing().tipo_analise &&
         incoming().created_at == existing().created_at &&
@@ -337,20 +364,19 @@ service cloud.firestore {
     }
 
     match /requisicoes/{requisicaoId} {
-      allow get: if isVerified() && isValidId(requisicaoId) && (existing().ownerId == request.auth.uid || isAdmin());
-      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdminEmail());
+      allow get: if isVerified() && isValidId(requisicaoId) && (resource == null || isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isVerified() && (isAdminEmail() || existing().ownerId == request.auth.uid);
       allow create: if isVerified() && isValidId(requisicaoId) &&
         isValidRequisicao(incoming()) &&
         incoming().ownerId == request.auth.uid &&
-        incoming().status == 'Pendente' &&
+        (incoming().status == 'Pendente' || isAdmin()) &&
         incoming().created_at == request.time &&
         incoming().updated_at == request.time &&
-        exists(/databases/$(database)/documents/estabelecimentos/$(incoming().estabelecimento_id)) &&
-        (get(/databases/$(database)/documents/estabelecimentos/$(incoming().estabelecimento_id)).data.ownerId == request.auth.uid || isAdmin()) &&
-        (!('produto_id' in incoming()) || incoming().produto_id == null || incoming().produto_id == '' || (isValidId(incoming().produto_id) && exists(/databases/$(database)/documents/produtos/$(incoming().produto_id))));
+        canAccessEstabelecimento(incoming().estabelecimento_id) &&
+        hasValidOptionalProduto(incoming());
       allow update: if isVerified() && isValidId(requisicaoId) &&
         isValidRequisicao(incoming()) &&
-        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        (isAdmin() || existing().ownerId == request.auth.uid) &&
         incoming().ownerId == existing().ownerId &&
         incoming().numero == existing().numero &&
         incoming().tipo_analise == existing().tipo_analise &&
@@ -362,34 +388,36 @@ service cloud.firestore {
           (existing().status == 'Pendente' && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'laudo_url', 'laudo_nome', 'has_laudo_arquivo', 'updated_at'])) ||
           (existing().status in ['Conforme', 'Não Conforme'] && incoming().status == existing().status && incoming().diff(existing()).affectedKeys().hasOnly(['laudo_url', 'laudo_nome', 'has_laudo_arquivo', 'updated_at']))
         );
-      allow delete: if isVerified() && isValidId(requisicaoId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow delete: if isVerified() && isValidId(requisicaoId) && (isAdmin() || existing().ownerId == request.auth.uid);
     }
 
     match /laudos/{requisicaoId} {
-      allow get: if isVerified() && isValidId(requisicaoId) && (existing().ownerId == request.auth.uid || isAdmin());
-      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdminEmail());
+      allow get: if isVerified() && isValidId(requisicaoId) && (resource == null || isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isVerified() && (isAdminEmail() || existing().ownerId == request.auth.uid);
       allow create: if isVerified() && isValidId(requisicaoId) &&
         isValidLaudo(incoming()) &&
-        incoming().ownerId == request.auth.uid &&
         incoming().requisicao_id == requisicaoId &&
         incoming().created_at == request.time &&
         incoming().updated_at == request.time &&
         exists(/databases/$(database)/documents/requisicoes/$(requisicaoId)) &&
-        (get(/databases/$(database)/documents/requisicoes/$(requisicaoId)).data.ownerId == request.auth.uid || isAdmin());
+        (
+          (incoming().ownerId == request.auth.uid && (isAdmin() || ('ownerId' in get(/databases/$(database)/documents/requisicoes/$(requisicaoId)).data && get(/databases/$(database)/documents/requisicoes/$(requisicaoId)).data.ownerId == request.auth.uid))) ||
+          (isAdmin() && 'ownerId' in get(/databases/$(database)/documents/requisicoes/$(requisicaoId)).data && incoming().ownerId == get(/databases/$(database)/documents/requisicoes/$(requisicaoId)).data.ownerId)
+        );
       allow update: if isVerified() && isValidId(requisicaoId) &&
         isValidLaudo(incoming()) &&
-        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        (isAdmin() || existing().ownerId == request.auth.uid) &&
         incoming().ownerId == existing().ownerId &&
         incoming().requisicao_id == existing().requisicao_id &&
         incoming().created_at == existing().created_at &&
         incoming().updated_at == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'content_type', 'data_url', 'updated_at']);
-      allow delete: if isVerified() && isValidId(requisicaoId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow delete: if isVerified() && isValidId(requisicaoId) && (isAdmin() || existing().ownerId == request.auth.uid);
     }
 
     match /rnc/{rncId} {
-      allow get: if isVerified() && isValidId(rncId) && (existing().ownerId == request.auth.uid || isAdmin());
-      allow list: if isVerified() && (existing().ownerId == request.auth.uid || isAdminEmail());
+      allow get: if isVerified() && isValidId(rncId) && (resource == null || isAdmin() || existing().ownerId == request.auth.uid);
+      allow list: if isVerified() && (isAdminEmail() || existing().ownerId == request.auth.uid);
       allow create: if isVerified() && isValidId(rncId) &&
         isValidRnc(incoming()) &&
         incoming().ownerId == request.auth.uid &&
@@ -397,17 +425,17 @@ service cloud.firestore {
         incoming().updated_at == request.time &&
         exists(/databases/$(database)/documents/requisicoes/$(incoming().requisicao_id)) &&
         get(/databases/$(database)/documents/requisicoes/$(incoming().requisicao_id)).data.status == 'Não Conforme' &&
-        (get(/databases/$(database)/documents/requisicoes/$(incoming().requisicao_id)).data.ownerId == request.auth.uid || isAdmin());
+        (isAdmin() || ('ownerId' in get(/databases/$(database)/documents/requisicoes/$(incoming().requisicao_id)).data && get(/databases/$(database)/documents/requisicoes/$(incoming().requisicao_id)).data.ownerId == request.auth.uid));
       allow update: if isVerified() && isValidId(rncId) &&
         isValidRnc(incoming()) &&
-        (existing().ownerId == request.auth.uid || isAdmin()) &&
+        (isAdmin() || existing().ownerId == request.auth.uid) &&
         incoming().ownerId == existing().ownerId &&
         incoming().requisicao_id == existing().requisicao_id &&
         incoming().numero == existing().numero &&
         incoming().created_at == existing().created_at &&
         incoming().updated_at == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly(['descricao_nao_conformidade', 'acoes_corretivas', 'updated_at']);
-      allow delete: if isVerified() && isValidId(rncId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow delete: if isVerified() && isValidId(rncId) && (isAdmin() || existing().ownerId == request.auth.uid);
     }
   }
 }

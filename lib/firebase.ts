@@ -1,26 +1,85 @@
 // lib/firebase.ts
 
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getAuth } from 'firebase/auth';
+import { getAuth, type User } from 'firebase/auth';
 import {
   getFirestore,
+  initializeFirestore,
   doc,
+  getDoc,
   getDocFromServer,
   runTransaction,
   serverTimestamp,
+  setDoc,
   Timestamp,
+  type Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = getApps().length ? getApp() : initializeApp(firebaseConfig);
 
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+function initDb(): Firestore {
+  const settings =
+    typeof window !== 'undefined' ? { experimentalForceLongPolling: true } : {};
+  try {
+    return initializeFirestore(app, settings, firebaseConfig.firestoreDatabaseId);
+  } catch {
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db = initDb();
 export const auth = getAuth(app);
 
 export const ADMIN_EMAIL = 'sim.agricultura.camaqua.rs@gmail.com';
+export const FIRESTORE_UPGRADE_URL = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore/databases/${firebaseConfig.firestoreDatabaseId}/data?openUpgradeDialog=true`;
 
 export function isUserAdmin(email?: string | null): boolean {
   return (email || '').toLowerCase() === ADMIN_EMAIL;
+}
+
+export function isQuotaExceededError(error: unknown): boolean {
+  const msg =
+    error instanceof Error
+      ? error.message
+      : typeof error === 'string'
+        ? error
+        : String(error || '');
+  const code =
+    typeof error === 'object' && error !== null && 'code' in error
+      ? String((error as { code?: unknown }).code || '')
+      : '';
+  const combined = `${code} ${msg}`.toLowerCase();
+  return (
+    combined.includes('resource-exhausted') ||
+    combined.includes('quota exceeded') ||
+    combined.includes('free daily')
+  );
+}
+
+export function getFriendlyFirestoreErrorMessage(error: unknown): string {
+  if (isQuotaExceededError(error)) {
+    return `Cota diária gratuita do Firestore (plano Starter/Spark Enterprise) atingida. O limite reinicia à meia-noite (horário do Pacífico). Para continuar imediatamente, faça upgrade em: ${FIRESTORE_UPGRADE_URL}`;
+  }
+  const raw = error instanceof Error ? error.message : String(error);
+  try {
+    const parsed = JSON.parse(raw) as Partial<FirestoreErrorInfo>;
+    if (parsed?.error) {
+      if (isQuotaExceededError(parsed.error)) {
+        return `Cota diária gratuita do Firestore (plano Starter/Spark Enterprise) atingida. O limite reinicia à meia-noite (horário do Pacífico). Upgrade: ${FIRESTORE_UPGRADE_URL}`;
+      }
+      if (parsed.error.toLowerCase().includes('missing or insufficient permissions')) {
+        return `Permissão insuficiente ou validação bloqueada ao gravar em "${parsed.path || 'coleção'}" (${parsed.operationType || 'write'}). Verifique se sua conta Google está verificada e se o estabelecimento/produto selecionado existe e pertence ao seu usuário.`;
+      }
+      return `Erro no Firestore (${parsed.operationType || 'operação'} em ${parsed.path || 'coleção'}): ${parsed.error}`;
+    }
+  } catch {
+    // plain message
+  }
+  if (raw.toLowerCase().includes('missing or insufficient permissions')) {
+    return 'Permissão insuficiente ou validação bloqueada no Firestore. Recarregue a página e tente novamente.';
+  }
+  return raw;
 }
 
 export enum OperationType {
@@ -89,6 +148,93 @@ export async function testConnection(): Promise<void> {
   }
 }
 
+export interface EnsureUserProfileResult {
+  ok: boolean;
+  error?: string;
+}
+
+const ensuredUserProfiles = new Set<string>();
+const pendingUserProfiles = new Map<string, Promise<EnsureUserProfileResult>>();
+
+export async function ensureUserProfile(user: User | null): Promise<EnsureUserProfileResult> {
+  if (!user || !user.uid || user.emailVerified === false || !user.email) {
+    return { ok: false, error: 'unverified-or-missing-auth' };
+  }
+  if (ensuredUserProfiles.has(user.uid)) {
+    return { ok: true };
+  }
+
+  const existingPromise = pendingUserProfiles.get(user.uid);
+  if (existingPromise) return existingPromise;
+
+  const task = (async (): Promise<EnsureUserProfileResult> => {
+    const userRef = doc(db, 'users', user.uid);
+    try {
+      const safeEmail = sanitizeRequiredText(user.email, 200);
+      if (!safeEmail || safeEmail.length < 3) {
+        return { ok: false, error: 'invalid-email' };
+      }
+      const safeDisplayName = sanitizeText(user.displayName, 200);
+      const safePhotoURL = sanitizeText(user.photoURL, 1000);
+
+      const snap = await getDoc(userRef);
+      if (!snap.exists()) {
+        await setDoc(
+          userRef,
+          {
+            uid: user.uid,
+            email: safeEmail,
+            displayName: safeDisplayName,
+            photoURL: safePhotoURL,
+            role: 'user',
+            created_at: serverTimestamp(),
+            updated_at: serverTimestamp(),
+            last_login_at: serverTimestamp(),
+          },
+          { merge: true }
+        );
+        ensuredUserProfiles.add(user.uid);
+        return { ok: true };
+      }
+
+      const existingData = snap.data();
+      const needsSync =
+        existingData.email !== safeEmail ||
+        (existingData.displayName ?? null) !== safeDisplayName ||
+        (existingData.photoURL ?? null) !== safePhotoURL;
+
+      if (needsSync) {
+        await setDoc(
+          userRef,
+          {
+            email: safeEmail,
+            displayName: safeDisplayName,
+            photoURL: safePhotoURL,
+            updated_at: serverTimestamp(),
+            last_login_at: serverTimestamp(),
+          },
+          { merge: true }
+        );
+      }
+
+      ensuredUserProfiles.add(user.uid);
+      return { ok: true };
+    } catch (error) {
+      const friendly = getFriendlyFirestoreErrorMessage(error);
+      console.warn(
+        `[ensureUserProfile] Aviso ao sincronizar perfil users/${user.uid}:`,
+        friendly
+      );
+      return { ok: false, error: error instanceof Error ? error.message : String(error) };
+    } finally {
+      pendingUserProfiles.delete(user.uid);
+    }
+  })();
+
+  pendingUserProfiles.set(user.uid, task);
+  return task;
+}
+
 export async function getNextSequenceNumber(
   uid: string,
   counterName: 'requisicoes' | 'rnc'
@@ -106,8 +252,9 @@ export async function getNextSequenceNumber(
         });
         return 1;
       }
-      const current = Number(snap.data().count || 0);
-      const updated = current + 1;
+      const rawCount = Number(snap.data().count || 0);
+      const current = Number.isFinite(rawCount) && rawCount >= 0 ? Math.floor(rawCount) : 0;
+      const updated = Math.min(Math.max(1, current + 1), 10000000);
       tx.update(counterRef, {
         count: updated,
         updated_at: serverTimestamp(),
@@ -120,15 +267,71 @@ export async function getNextSequenceNumber(
   }
 }
 
-export function sanitizeText(value: string | null | undefined, maxLength: number): string | null {
-  if (value == null) return null;
-  const trimmed = value.trim();
-  if (!trimmed) return null;
-  return trimmed.slice(0, maxLength);
+export async function syncSequenceCounter(
+  uid: string,
+  counterName: 'requisicoes' | 'rnc',
+  minCount: number
+): Promise<number> {
+  if (minCount < 1) return 0;
+  const safeMin = Math.min(Math.floor(minCount), 10000000);
+  const path = `users/${uid}/counters/${counterName}`;
+  const counterRef = doc(db, 'users', uid, 'counters', counterName);
+  try {
+    const finalVal = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(counterRef);
+      if (!snap.exists()) {
+        tx.set(counterRef, {
+          count: safeMin,
+          ownerId: uid,
+          updated_at: serverTimestamp(),
+        });
+        return safeMin;
+      }
+      const rawCount = Number(snap.data().count || 0);
+      const current = Number.isFinite(rawCount) && rawCount >= 0 ? Math.floor(rawCount) : 0;
+      if (current >= safeMin) {
+        return current;
+      }
+      tx.update(counterRef, {
+        count: safeMin,
+        updated_at: serverTimestamp(),
+      });
+      return safeMin;
+    });
+    return finalVal;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
 }
 
-export function sanitizeRequiredText(value: string, maxLength: number): string {
-  return value.trim().slice(0, maxLength);
+const utf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+
+export function getUtf8ByteLength(value: string): number {
+  if (utf8Encoder) {
+    return utf8Encoder.encode(value).length;
+  }
+  return value.length;
+}
+
+function truncateUtf8Safe(value: string, maxLength: number): string {
+  let out = value.slice(0, maxLength);
+  if (!utf8Encoder) return out;
+  while (out.length > 0 && utf8Encoder.encode(out).length > maxLength) {
+    out = out.slice(0, -1);
+  }
+  return out;
+}
+
+export function sanitizeText(value: unknown, maxLength: number): string | null {
+  if (value === null || value === undefined) return null;
+  const trimmed = String(value).trim();
+  if (!trimmed) return null;
+  return truncateUtf8Safe(trimmed, maxLength);
+}
+
+export function sanitizeRequiredText(value: unknown, maxLength: number): string {
+  if (value === null || value === undefined) return '';
+  return truncateUtf8Safe(String(value).trim(), maxLength);
 }
 
 export function formatFirestoreDate(input: unknown): string {

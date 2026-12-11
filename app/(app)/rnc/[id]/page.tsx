@@ -14,6 +14,7 @@ import {
   OperationType,
   sanitizeRequiredText,
 } from '@/lib/firebase';
+import { generateRncPdf } from '@/lib/pdfGenerator';
 import { useAuth } from '@/components/FirebaseProvider';
 
 const brasaoCamaquaUrl = '/images/brasao_camaqua_final.png';
@@ -61,9 +62,31 @@ export default function RNCPage() {
 
   const [descricao, setDescricao] = useState('');
   const [acoes, setAcoes] = useState('');
+  const [printing, setPrinting] = useState(false);
 
-  const handlePrint = () => {
-    window.print();
+  const handlePrint = async () => {
+    if (!rnc || !requisicao || printing) return;
+    setPrinting(true);
+    setMessage('');
+    try {
+      await generateRncPdf({
+        rncNumero: rnc.numero ?? rnc.id,
+        ano: extractYearFromFirestoreDate(rnc.created_at),
+        reqNumero: requisicao.numero ?? requisicao.id,
+        dataColetaFormatada: formatFirestoreDate(requisicao.data_coleta),
+        estabelecimentoNome: requisicao.estabelecimento_nome,
+        estabelecimentoNumeroSim: requisicao.estabelecimento_numero_sim,
+        produtoNome: requisicao.produto_nome,
+        dataProducaoLote: requisicao.data_producao_lote,
+        descricao,
+        acoes,
+      });
+      setMessage('PDF da RNC gerado e baixado com sucesso!');
+    } catch (err) {
+      setMessage(`Erro ao gerar PDF: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setPrinting(false);
+    }
   };
 
   useEffect(() => {
@@ -156,10 +179,12 @@ export default function RNCPage() {
                 {saving ? 'Salvando...' : 'Salvar'}
               </button>
               <button
+                type="button"
                 onClick={handlePrint}
-                className="px-4 py-2 text-sm font-bold text-white bg-green-600 rounded-md hover:bg-green-700"
+                disabled={printing}
+                className="px-4 py-2 text-sm font-bold text-white bg-green-600 rounded-md hover:bg-green-700 disabled:bg-gray-400"
               >
-                Imprimir
+                {printing ? 'Gerando PDF...' : 'Imprimir / Baixar PDF'}
               </button>
               <Link href={`/historico/${requisicao.id}`} className="text-blue-600 hover:underline">
                 &larr; Voltar para Requisição

@@ -8,7 +8,12 @@ import {
   signOut,
   type User,
 } from 'firebase/auth';
-import { auth, testConnection } from '@/lib/firebase';
+import {
+  auth,
+  ensureUserProfile,
+  getFriendlyFirestoreErrorMessage,
+  testConnection,
+} from '@/lib/firebase';
 
 interface AuthContextValue {
   user: User | null;
@@ -51,15 +56,7 @@ class FirebaseErrorBoundary extends Component<
 
   render() {
     if (this.state.hasError) {
-      let friendlyMessage = this.state.message;
-      try {
-        const parsed = JSON.parse(this.state.message);
-        if (parsed?.error) {
-          friendlyMessage = `Erro de permissão ou conexão no Firestore (${parsed.operationType} em ${parsed.path || 'coleção'}): ${parsed.error}`;
-        }
-      } catch {
-        // use raw message
-      }
+      const friendlyMessage = getFriendlyFirestoreErrorMessage(this.state.message);
 
       return (
         <div className="flex items-center justify-center min-h-screen bg-gray-100 p-6">
@@ -97,6 +94,9 @@ export default function FirebaseProvider({
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setIsAuthReady(true);
+      if (currentUser && currentUser.emailVerified !== false) {
+        void ensureUserProfile(currentUser);
+      }
     });
     return () => unsubscribe();
   }, []);

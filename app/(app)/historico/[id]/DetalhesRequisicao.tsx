@@ -27,6 +27,7 @@ import {
   OperationType,
   sanitizeText,
 } from '@/lib/firebase';
+import { generateRequisicaoPdf } from '@/lib/pdfGenerator';
 import { useAuth } from '@/components/FirebaseProvider';
 
 const brasaoCamaquaUrl = '/images/brasao_camaqua_final.png';
@@ -97,6 +98,14 @@ function InfoCampoTela({ label, value }: { label: string; value: string | null |
   );
 }
 
+function formatPrintInLoco(value: string | null | undefined, placeholder: string): string {
+  const trimmed = value ? String(value).trim() : '';
+  if (!trimmed || trimmed.toLowerCase() === 'não informado') {
+    return placeholder;
+  }
+  return trimmed;
+}
+
 interface RequisicaoDetalhes {
   id: string;
   numero: number;
@@ -143,9 +152,49 @@ export default function DetalhesRequisicao() {
   const [uploading, setUploading] = useState(false);
   const [message, setMessage] = useState('');
   const [rncId, setRncId] = useState<string | null>(null);
+  const [printing, setPrinting] = useState(false);
 
-  const handlePrint = () => {
-    window.print();
+  const handlePrint = async () => {
+    if (!requisicao || printing) return;
+    setPrinting(true);
+    setMessage('');
+    try {
+      const pSet =
+        requisicao.tipo_analise === 'AGUA' ? TODOS_PARAMETROS_AGUA : TODOS_PARAMETROS_PRODUTO;
+      const keys = Object.keys(pSet);
+      const microList = keys
+        .filter((k) => pSet[k].grupo === 'micro' && Boolean(requisicao.parametros?.[k]))
+        .map((k) => pSet[k].nome);
+      const fisicoList = keys
+        .filter((k) => pSet[k].grupo === 'fisico' && Boolean(requisicao.parametros?.[k]))
+        .map((k) => pSet[k].nome);
+
+      await generateRequisicaoPdf({
+        numero: requisicao.numero ?? requisicao.id,
+        tipo_analise: requisicao.tipo_analise,
+        estabelecimento_nome: requisicao.estabelecimento_nome,
+        estabelecimento_numero_sim: requisicao.estabelecimento_numero_sim,
+        estabelecimento_cnpj_cpf: requisicao.estabelecimento_cnpj_cpf,
+        estabelecimento_endereco: requisicao.estabelecimento_endereco,
+        produto_nome: requisicao.produto_nome,
+        data_producao_lote: requisicao.data_producao_lote,
+        data_validade_formatada: formatFirestoreDate(requisicao.data_validade),
+        data_coleta_formatada: formatFirestoreDate(requisicao.data_coleta),
+        hora_coleta: requisicao.hora_coleta,
+        temp_produto: requisicao.temp_produto,
+        temp_ambiente: requisicao.temp_ambiente,
+        mes_referencia: requisicao.mes_referencia,
+        numero_lacre: requisicao.numero_lacre,
+        observacoes: requisicao.observacoes,
+        medicoesMicro: microList,
+        medicoesFisico: fisicoList,
+      });
+      setMessage('PDF gerado e baixado com sucesso!');
+    } catch (err) {
+      setMessage(`Erro ao gerar PDF: ${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setPrinting(false);
+    }
   };
 
   useEffect(() => {
@@ -363,10 +412,12 @@ export default function DetalhesRequisicao() {
           </h1>
           <div className="flex items-center space-x-4">
             <button
+              type="button"
               onClick={handlePrint}
-              className="px-4 py-2 text-sm font-bold text-white bg-green-600 rounded-md hover:bg-green-700"
+              disabled={printing}
+              className="px-4 py-2 text-sm font-bold text-white bg-green-600 rounded-md hover:bg-green-700 disabled:bg-gray-400"
             >
-              Imprimir
+              {printing ? 'Gerando PDF...' : 'Imprimir / Baixar PDF'}
             </button>
             <Link href="/historico" className="text-blue-600 hover:underline">
               &larr; Voltar para o Histórico
@@ -591,12 +642,12 @@ export default function DetalhesRequisicao() {
               </thead>
               <tbody>
                 <tr className="border-b border-gray-400">
-                  <td className="p-1 w-1/2" colSpan={2}>PRODUTO COLETADO: {requisicao.produto_nome}</td>
-                  <td className="p-1 w-1/2 border-l border-gray-400" colSpan={2}>LOTE: {requisicao.data_producao_lote}</td>
+                  <td className="p-1 w-1/2" colSpan={2}>PRODUTO COLETADO: {requisicao.produto_nome || 'Não informado'}</td>
+                  <td className="p-1 w-1/2 border-l border-gray-400" colSpan={2}>LOTE: {formatPrintInLoco(requisicao.data_producao_lote, '__________________________')}</td>
                 </tr>
                 <tr>
-                  <td className="p-1 w-1/2" colSpan={2}>DATA DE PRODUÇÃO: {requisicao.data_producao_lote}</td>
-                  <td className="p-1 w-1/2 border-l border-gray-400" colSpan={2}>DATA DE VALIDADE: {formatFirestoreDate(requisicao.data_validade)}</td>
+                  <td className="p-1 w-1/2" colSpan={2}>DATA DE PRODUÇÃO: {formatPrintInLoco(requisicao.data_producao_lote, '____/____/______')}</td>
+                  <td className="p-1 w-1/2 border-l border-gray-400" colSpan={2}>DATA DE VALIDADE: {formatPrintInLoco(formatFirestoreDate(requisicao.data_validade), '____/____/______')}</td>
                 </tr>
               </tbody>
             </table>
@@ -606,16 +657,16 @@ export default function DetalhesRequisicao() {
             <thead><SectionTitle title="DADOS DA COLETA" /></thead>
             <tbody>
               <tr className="border-b border-gray-400">
-                <td className="p-1 w-1/2" colSpan={2}>DATA DA COLETA: {formatFirestoreDate(requisicao.data_coleta)}</td>
-                <td className="p-1 w-1/2 border-l border-gray-400" colSpan={2}>HORA DA COLETA: {requisicao.hora_coleta}</td>
+                <td className="p-1 w-1/2" colSpan={2}>DATA DA COLETA: {formatPrintInLoco(formatFirestoreDate(requisicao.data_coleta), '____/____/______')}</td>
+                <td className="p-1 w-1/2 border-l border-gray-400" colSpan={2}>HORA DA COLETA: {formatPrintInLoco(requisicao.hora_coleta, '____:____')}</td>
               </tr>
               <tr className="border-b border-gray-400">
-                <td className="p-1 w-1/2" colSpan={2}>TEMP. PRODUTO (°C): {requisicao.temp_produto}</td>
-                <td className="p-1 w-1/2 border-l border-gray-400" colSpan={2}>TEMP. AMBIENTE (°C): {requisicao.temp_ambiente}</td>
+                <td className="p-1 w-1/2" colSpan={2}>TEMP. PRODUTO (°C): {formatPrintInLoco(requisicao.temp_produto, '______________________')}</td>
+                <td className="p-1 w-1/2 border-l border-gray-400" colSpan={2}>TEMP. AMBIENTE (°C): {formatPrintInLoco(requisicao.temp_ambiente, '______________________')}</td>
               </tr>
               <tr>
-                <td className="p-1 w-1/2" colSpan={2}>MÊS DE REFERÊNCIA: {requisicao.mes_referencia}</td>
-                <td className="p-1 w-1/2 border-l border-gray-400" colSpan={2}>Nº DO LACRE: {requisicao.numero_lacre}</td>
+                <td className="p-1 w-1/2" colSpan={2}>MÊS DE REFERÊNCIA: {formatPrintInLoco(requisicao.mes_referencia, '______________________')}</td>
+                <td className="p-1 w-1/2 border-l border-gray-400" colSpan={2}>Nº DO LACRE: {formatPrintInLoco(requisicao.numero_lacre, '______________________')}</td>
               </tr>
             </tbody>
           </table>
@@ -657,7 +708,15 @@ export default function DetalhesRequisicao() {
             <tbody>
               <tr>
                 <td className="p-2 min-h-[60px] align-top">
-                  {requisicao.observacoes || 'Nenhuma observação.'}
+                  {requisicao.observacoes?.trim() ? (
+                    requisicao.observacoes
+                  ) : (
+                    <div className="space-y-4 py-1">
+                      <div className="border-b border-gray-400 h-3" />
+                      <div className="border-b border-gray-400 h-3" />
+                      <div className="border-b border-gray-400 h-3" />
+                    </div>
+                  )}
                 </td>
               </tr>
             </tbody>

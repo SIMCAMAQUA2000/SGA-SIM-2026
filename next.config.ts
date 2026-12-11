@@ -4,6 +4,15 @@ import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
   output: 'standalone',
+  allowedDevOrigins: [
+    'ais-dev-mhvud7kzay7qv75zy4weig-930424340475.us-east1.run.app',
+    'ais-pre-mhvud7kzay7qv75zy4weig-930424340475.us-east1.run.app',
+    '**.run.app',
+    '**.aistudio.google.com',
+    'aistudio.google.com',
+    'localhost',
+    '127.0.0.1',
+  ],
   images: {
     remotePatterns: [
       // Domínio do Brasão de Camaquã

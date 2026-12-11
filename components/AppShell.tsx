@@ -30,9 +30,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
               <Image
                 src="/images/brasao-sim.png"
                 alt="Brasão SIM Camaquã"
-                width={80}
-                height={80}
-                className="rounded-full"
+                width={64}
+                height={64}
+                className="w-16 h-16 object-contain rounded-full"
               />
             </div>
             <span className="text-2xl font-bold text-white group-hover:text-blue-300">
@@ -52,6 +52,9 @@ export default function AppShell({ children }: { children: React.ReactNode }) {
             </Link>
             <Link href="/estabelecimentos/gerenciar" className="text-sm font-medium hover:text-blue-300">
               Cadastros
+            </Link>
+            <Link href="/importar" className="text-sm font-medium hover:text-blue-300">
+              Importar
             </Link>
             {user && (
               <div className="flex items-center space-x-3 pl-4 border-l border-slate-600">

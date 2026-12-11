@@ -56,6 +56,7 @@ export default function LoginPage() {
               alt="Brasão de Camaquã"
               width={100}
               height={100}
+              className="w-auto h-24 object-contain"
               priority
             />
           </div>
@@ -68,6 +69,7 @@ export default function LoginPage() {
               alt="Brasão do SIM"
               width={100}
               height={100}
+              className="w-auto h-24 object-contain"
               priority
             />
           </div>
