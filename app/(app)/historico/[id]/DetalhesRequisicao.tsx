@@ -13,13 +13,11 @@ import {
   getDocs,
   query,
   serverTimestamp,
-  setDoc,
   updateDoc,
   where,
 } from 'firebase/firestore';
 import {
   db,
-  fileToDataUrl,
   formatFirestoreDate,
   getFriendlyFirestoreErrorMessage,
   getNextSequenceNumber,
@@ -37,14 +35,19 @@ import {
   listDriveFilesInFolder,
   uploadBlobToDriveFolder,
 } from '@/lib/googleDrive';
+import {
+  downloadLaudoFileFromFirestore,
+  formatFileSizeLabel,
+  MAX_LAUDO_DRIVE_BYTES,
+  MAX_LAUDO_FIRESTORE_BYTES,
+  saveLaudoFileToFirestore,
+} from '@/lib/laudoStorage';
 import { generateRequisicaoPdf, generateRequisicaoPdfBlob } from '@/lib/pdfGenerator';
 import { useAuth } from '@/components/FirebaseProvider';
 import GoogleDriveButton from '@/components/GoogleDriveButton';
 
 const brasaoCamaquaUrl = '/images/brasao_camaqua_final.png';
 const brasaoSimUrl = '/images/brasao-sim.png';
-
-const MAX_LAUDO_BYTES = 650 * 1024;
 
 const TODOS_PARAMETROS_PRODUTO: { [key: string]: { nome: string; grupo: 'micro' | 'fisico' } } = {
   analise_salmonella_sp_25g: { nome: 'SALMONELLA SP/25g', grupo: 'micro' },
@@ -277,15 +280,16 @@ export default function DetalhesRequisicao() {
   }, [isAuthReady, user, id, canGlobalRead]);
 
   const handleDownloadLaudo = async () => {
-    if (!requisicao?.has_laudo_arquivo) return;
+    if (!requisicao?.has_laudo_arquivo || !user) return;
     try {
-      const snap = await getDoc(doc(db, 'laudos', requisicao.id));
-      if (snap.exists()) {
-        const data = snap.data();
-        const a = document.createElement('a');
-        a.href = String(data.data_url);
-        a.download = String(data.nome || `laudo_req_${requisicao.numero}`);
-        a.click();
+      const ok = await downloadLaudoFileFromFirestore({
+        requisicaoId: requisicao.id,
+        canGlobalRead,
+        currentUid: user.uid,
+        fallbackNumero: requisicao.numero,
+      });
+      if (!ok) {
+        setMessage('Arquivo do laudo não encontrado no banco.');
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.GET, `laudos/${requisicao.id}`);
@@ -302,40 +306,50 @@ export default function DetalhesRequisicao() {
     try {
       let hasArquivo = Boolean(requisicao.has_laudo_arquivo);
       let laudoNome = requisicao.laudo_nome || null;
+      let finalUrl = sanitizeText(laudoUrlInput, 2000);
 
       if (selectedFile) {
-        if (selectedFile.size > MAX_LAUDO_BYTES) {
-          setMessage('Arquivo muito grande (máximo 650 KB). Use um arquivo menor ou informe um link externo.');
+        if (selectedFile.size > MAX_LAUDO_DRIVE_BYTES) {
+          setMessage(
+            `Arquivo muito grande (${formatFileSizeLabel(
+              selectedFile.size
+            )}). O limite máximo é 10 MB no armazenamento direto ou 25 MB via Google Drive.`
+          );
           setUploading(false);
           return;
         }
-        const dataUrl = await fileToDataUrl(selectedFile);
-        const laudoRef = doc(db, 'laudos', requisicao.id);
-        const existingLaudo = await getDoc(laudoRef);
-        const nomeSanitizado = selectedFile.name.slice(0, 255);
-        const contentType = (selectedFile.type || 'application/octet-stream').slice(0, 100);
 
-        if (existingLaudo.exists()) {
-          await updateDoc(laudoRef, {
-            nome: nomeSanitizado,
-            content_type: contentType,
-            data_url: dataUrl,
-            updated_at: serverTimestamp(),
-          });
+        if (selectedFile.size > MAX_LAUDO_FIRESTORE_BYTES) {
+          // Arquivos entre 10 MB e 25 MB são enviados diretamente para a pasta Análises do Google Drive
+          const driveRes = await ensureDriveFoldersForThisReq();
+          if (!driveRes) {
+            setMessage('Não foi possível conectar ao Google Drive para arquivos acima de 10 MB.');
+            setUploading(false);
+            return;
+          }
+          const uploaded = await uploadBlobToDriveFolder(
+            driveRes.token,
+            driveRes.reqFolders.drive_analise_folder_id,
+            selectedFile.name,
+            selectedFile,
+            selectedFile.type
+          );
+          laudoNome = uploaded.name.slice(0, 255);
+          if (uploaded.webViewLink && isSafeDriveUrl(uploaded.webViewLink)) {
+            finalUrl = sanitizeText(uploaded.webViewLink, 2000);
+            setLaudoUrlInput(uploaded.webViewLink);
+          }
         } else {
-          await setDoc(laudoRef, {
-            requisicao_id: requisicao.id,
-            nome: nomeSanitizado,
-            content_type: contentType,
-            data_url: dataUrl,
+          const saved = await saveLaudoFileToFirestore({
+            requisicaoId: requisicao.id,
             ownerId: requisicao.ownerId || user.uid,
-            created_at: serverTimestamp(),
-            updated_at: serverTimestamp(),
+            file: selectedFile,
+            canGlobalRead,
+            currentUid: user.uid,
           });
+          hasArquivo = true;
+          laudoNome = saved.nome;
         }
-
-        hasArquivo = true;
-        laudoNome = nomeSanitizado;
       }
 
       const isTerminalLocked =
@@ -343,7 +357,6 @@ export default function DetalhesRequisicao() {
         (requisicao.status === 'Conforme' || requisicao.status === 'Não Conforme');
 
       const finalStatus = isTerminalLocked ? requisicao.status : novoStatus;
-      const finalUrl = sanitizeText(laudoUrlInput, 2000);
 
       await updateDoc(doc(db, 'requisicoes', requisicao.id), {
         status: finalStatus,
@@ -573,6 +586,14 @@ export default function DetalhesRequisicao() {
 
   const handleUploadLaudoToDrive = async (fileToUpload: File) => {
     if (!requisicao) return;
+    if (fileToUpload.size > MAX_LAUDO_DRIVE_BYTES) {
+      setDriveFeedback(
+        `Arquivo muito grande (${formatFileSizeLabel(
+          fileToUpload.size
+        )}). O limite máximo para envio ao Google Drive é 25 MB.`
+      );
+      return;
+    }
     setDriveBusy(true);
     setDriveFeedback('');
     try {
@@ -721,13 +742,23 @@ export default function DetalhesRequisicao() {
                     </select>
                   </div>
                   <div>
-                    <label className="block text-sm font-medium text-gray-700">Anexar/Substituir Laudo (PDF, JPG — até 650 KB)</label>
+                    <label className="block text-sm font-medium text-gray-700">
+                      Anexar/Substituir Laudo (PDF, JPG, PNG — até 10 MB direto ou 25 MB via Drive)
+                    </label>
                     <input
                       type="file"
                       onChange={(e) => setSelectedFile(e.target.files ? e.target.files[0] : null)}
                       accept=".pdf,.jpg,.jpeg,.png"
                       className="w-full mt-1 text-sm text-gray-700 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border file:border-gray-300 file:bg-white file:text-gray-700 hover:file:bg-gray-100"
                     />
+                    {selectedFile && (
+                      <p className="text-xs text-gray-500 mt-1">
+                        Selecionado: {selectedFile.name} ({formatFileSizeLabel(selectedFile.size)})
+                        {selectedFile.size > MAX_LAUDO_FIRESTORE_BYTES && selectedFile.size <= MAX_LAUDO_DRIVE_BYTES
+                          ? ' — será salvo na pasta Análises do Google Drive.'
+                          : ''}
+                      </p>
+                    )}
                   </div>
                 </div>
                 <div>

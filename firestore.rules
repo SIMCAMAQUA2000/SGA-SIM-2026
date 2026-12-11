@@ -363,14 +363,31 @@ service cloud.firestore {
 
     function isValidLaudo(data) {
       return data.keys().hasAll(['requisicao_id', 'nome', 'content_type', 'data_url', 'ownerId', 'created_at', 'updated_at']) &&
-        data.keys().hasOnly(['requisicao_id', 'nome', 'content_type', 'data_url', 'ownerId', 'created_at', 'updated_at']) &&
+        data.keys().hasOnly([
+          'requisicao_id', 'nome', 'content_type', 'data_url',
+          'chunked', 'total_chunks', 'file_size',
+          'ownerId', 'created_at', 'updated_at'
+        ]) &&
         isValidId(data.requisicao_id) &&
         data.nome is string && data.nome.size() >= 1 && data.nome.size() <= 255 &&
         data.content_type is string && data.content_type.size() >= 1 && data.content_type.size() <= 100 &&
         data.data_url is string && data.data_url.size() >= 1 && data.data_url.size() <= 900000 &&
+        (!('chunked' in data) || data.chunked == null || data.chunked is bool) &&
+        (!('total_chunks' in data) || data.total_chunks == null || (data.total_chunks is int && data.total_chunks >= 0 && data.total_chunks <= 25)) &&
+        (!('file_size' in data) || data.file_size == null || (data.file_size is int && data.file_size >= 1 && data.file_size <= 10485760)) &&
         isValidId(data.ownerId) &&
         data.created_at is timestamp &&
         data.updated_at is timestamp;
+    }
+
+    function isValidLaudoParte(data) {
+      return data.keys().hasAll(['requisicao_id', 'index', 'chunk', 'ownerId', 'created_at']) &&
+        data.keys().hasOnly(['requisicao_id', 'index', 'chunk', 'ownerId', 'created_at']) &&
+        isValidId(data.requisicao_id) &&
+        data.index is int && data.index >= 0 && data.index <= 25 &&
+        data.chunk is string && data.chunk.size() >= 1 && data.chunk.size() <= 750000 &&
+        isValidId(data.ownerId) &&
+        data.created_at is timestamp;
     }
 
     function isValidRnc(data) {
@@ -630,8 +647,33 @@ service cloud.firestore {
         incoming().requisicao_id == existing().requisicao_id &&
         incoming().created_at == existing().created_at &&
         incoming().updated_at == request.time &&
-        incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'content_type', 'data_url', 'updated_at']);
+        incoming().diff(existing()).affectedKeys().hasOnly(['nome', 'content_type', 'data_url', 'chunked', 'total_chunks', 'file_size', 'updated_at']);
       allow delete: if isVerified() && isValidId(requisicaoId) && (isAdmin() || (hasPerm('editar_laudos_status') && (canGlobalRead() || existing().ownerId == request.auth.uid)));
+
+      match /partes/{parteId} {
+        allow get: if isVerified() && isValidId(requisicaoId) && isValidId(parteId) && (
+          isAdmin() ||
+          canGlobalRead() ||
+          (isActiveMember() && exists(/databases/$(database)/documents/laudos/$(requisicaoId)) && get(/databases/$(database)/documents/laudos/$(requisicaoId)).data.ownerId == request.auth.uid)
+        );
+        allow list: if isVerified() && isValidId(requisicaoId) && (
+          isAdmin() ||
+          canGlobalRead() ||
+          (isActiveMember() && existing().ownerId == request.auth.uid)
+        );
+        allow create, update: if isVerified() && isValidId(requisicaoId) && isValidId(parteId) &&
+          hasPerm('editar_laudos_status') &&
+          isValidLaudoParte(incoming()) &&
+          incoming().requisicao_id == requisicaoId &&
+          exists(/databases/$(database)/documents/laudos/$(requisicaoId)) &&
+          (isAdmin() || canGlobalRead() || get(/databases/$(database)/documents/laudos/$(requisicaoId)).data.ownerId == request.auth.uid) &&
+          incoming().ownerId == get(/databases/$(database)/documents/laudos/$(requisicaoId)).data.ownerId &&
+          incoming().created_at == request.time;
+        allow delete: if isVerified() && isValidId(requisicaoId) && isValidId(parteId) && (
+          isAdmin() ||
+          (hasPerm('editar_laudos_status') && (canGlobalRead() || existing().ownerId == request.auth.uid))
+        );
+      }
     }
 
     match /rnc/{rncId} {

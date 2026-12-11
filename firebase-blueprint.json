@@ -476,6 +476,15 @@
           "minLength": 1,
           "maxLength": 900000
         },
+        "chunked": {
+          "type": "boolean"
+        },
+        "total_chunks": {
+          "type": "integer"
+        },
+        "file_size": {
+          "type": "integer"
+        },
         "ownerId": {
           "type": "string",
           "minLength": 1,
@@ -492,6 +501,38 @@
         }
       },
       "required": ["requisicao_id", "nome", "content_type", "data_url", "ownerId", "created_at", "updated_at"]
+    },
+    "LaudoParte": {
+      "title": "LaudoParte",
+      "description": "Parte fracionada de um laudo anexado acima de 650 KB (até 10 MB no Firestore).",
+      "type": "object",
+      "properties": {
+        "requisicao_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "index": {
+          "type": "integer"
+        },
+        "chunk": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 750000
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["requisicao_id", "index", "chunk", "ownerId", "created_at"]
     },
     "RNC": {
       "title": "RNC",
@@ -603,6 +644,10 @@
     "/laudos/{requisicaoId}": {
       "schema": { "$ref": "#/entities/LaudoArquivo" },
       "description": "Arquivos de laudos anexados às requisições."
+    },
+    "/laudos/{requisicaoId}/partes/{parteId}": {
+      "schema": { "$ref": "#/entities/LaudoParte" },
+      "description": "Partes fracionadas de arquivos de laudos maiores que 650 KB."
     },
     "/rnc/{rncId}": {
       "schema": { "$ref": "#/entities/RNC" },

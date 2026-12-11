@@ -7,23 +7,27 @@ import {
   collection,
   deleteDoc,
   doc,
-  getDoc,
   onSnapshot,
   query,
   serverTimestamp,
-  setDoc,
   updateDoc,
   where,
 } from 'firebase/firestore';
 import {
   db,
-  fileToDataUrl,
   formatFirestoreDate,
   handleFirestoreError,
   OperationType,
   sanitizeText,
 } from '@/lib/firebase';
 import { isSafeDriveUrl } from '@/lib/googleDrive';
+import {
+  deleteLaudoAndChunks,
+  downloadLaudoFileFromFirestore,
+  formatFileSizeLabel,
+  MAX_LAUDO_FIRESTORE_BYTES,
+  saveLaudoFileToFirestore,
+} from '@/lib/laudoStorage';
 import { useAuth } from '@/components/FirebaseProvider';
 
 export type RequisicaoCompleta = {
@@ -47,8 +51,6 @@ const statusStyles: { [key: string]: string } = {
   'Conforme': 'text-green-600 bg-green-100',
   'Não Conforme': 'text-red-600 bg-red-100',
 };
-
-const MAX_LAUDO_BYTES = 650 * 1024;
 
 export default function ListaHistorico() {
   const { user, isAuthReady, isAdmin, canGlobalRead, permissions } = useAuth();
@@ -108,8 +110,12 @@ export default function ListaHistorico() {
     if (window.confirm(`Tem certeza que deseja excluir a Requisição Nº ${req.numero}?`)) {
       try {
         await deleteDoc(doc(db, 'requisicoes', req.id));
-        if (req.has_laudo_arquivo) {
-          await deleteDoc(doc(db, 'laudos', req.id)).catch(() => {});
+        if (req.has_laudo_arquivo && user) {
+          await deleteLaudoAndChunks({
+            requisicaoId: req.id,
+            canGlobalRead,
+            currentUid: user.uid,
+          });
         }
         setMessage('Requisição excluída com sucesso.');
       } catch (error: unknown) {
@@ -142,16 +148,16 @@ export default function ListaHistorico() {
   };
 
   const handleDownloadLaudo = async (req: RequisicaoCompleta) => {
-    if (req.has_laudo_arquivo) {
+    if (req.has_laudo_arquivo && user) {
       try {
-        const snap = await getDoc(doc(db, 'laudos', req.id));
-        if (snap.exists()) {
-          const data = snap.data();
-          const a = document.createElement('a');
-          a.href = String(data.data_url);
-          a.download = String(data.nome || `laudo_req_${req.numero}`);
-          a.click();
-          return;
+        const ok = await downloadLaudoFileFromFirestore({
+          requisicaoId: req.id,
+          canGlobalRead,
+          currentUid: user.uid,
+          fallbackNumero: req.numero,
+        });
+        if (!ok) {
+          setMessage('Arquivo do laudo não encontrado no banco.');
         }
       } catch (error) {
         handleFirestoreError(error, OperationType.GET, `laudos/${req.id}`);
@@ -171,38 +177,25 @@ export default function ListaHistorico() {
       let laudoNome = currentRequisicao.laudo_nome || null;
 
       if (selectedFile) {
-        if (selectedFile.size > MAX_LAUDO_BYTES) {
-          setMessage('Arquivo muito grande (máximo 650 KB). Use um arquivo menor ou informe um link externo.');
+        if (selectedFile.size > MAX_LAUDO_FIRESTORE_BYTES) {
+          setMessage(
+            `Arquivo (${formatFileSizeLabel(
+              selectedFile.size
+            )}) excede 10 MB. Para arquivos entre 10 MB e 25 MB, abra os Detalhes da requisição ("Ver") para enviar via Google Drive.`
+          );
           setUploading(false);
           return;
         }
-        const dataUrl = await fileToDataUrl(selectedFile);
-        const laudoRef = doc(db, 'laudos', currentRequisicao.id);
-        const existingLaudo = await getDoc(laudoRef);
-        const nomeSanitizado = selectedFile.name.slice(0, 255);
-        const contentType = (selectedFile.type || 'application/octet-stream').slice(0, 100);
-
-        if (existingLaudo.exists()) {
-          await updateDoc(laudoRef, {
-            nome: nomeSanitizado,
-            content_type: contentType,
-            data_url: dataUrl,
-            updated_at: serverTimestamp(),
-          });
-        } else {
-          await setDoc(laudoRef, {
-            requisicao_id: currentRequisicao.id,
-            nome: nomeSanitizado,
-            content_type: contentType,
-            data_url: dataUrl,
-            ownerId: currentRequisicao.ownerId || user.uid,
-            created_at: serverTimestamp(),
-            updated_at: serverTimestamp(),
-          });
-        }
+        const saved = await saveLaudoFileToFirestore({
+          requisicaoId: currentRequisicao.id,
+          ownerId: currentRequisicao.ownerId || user.uid,
+          file: selectedFile,
+          canGlobalRead,
+          currentUid: user.uid,
+        });
 
         hasArquivo = true;
-        laudoNome = nomeSanitizado;
+        laudoNome = saved.nome;
       }
 
       const isTerminalLocked =
@@ -387,7 +380,9 @@ export default function ListaHistorico() {
                   )}
                 </div>
                 <div>
-                  <label htmlFor="laudoFile" className="block text-sm font-medium text-gray-700">Anexar Laudo (PDF, JPG, PNG — até 650 KB)</label>
+                  <label htmlFor="laudoFile" className="block text-sm font-medium text-gray-700">
+                    Anexar Laudo (PDF, JPG, PNG — até 10 MB)
+                  </label>
                   <input
                     id="laudoFile"
                     type="file"
@@ -395,7 +390,11 @@ export default function ListaHistorico() {
                     accept=".pdf,.jpg,.jpeg,.png"
                     className="w-full mt-1 text-sm text-gray-700 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:bg-gray-100 file:text-gray-700 hover:file:bg-gray-200"
                   />
-                  {selectedFile && <p className="text-xs text-gray-500 mt-1">Arquivo selecionado: {selectedFile.name}</p>}
+                  {selectedFile && (
+                    <p className="text-xs text-gray-500 mt-1">
+                      Arquivo selecionado: {selectedFile.name} ({formatFileSizeLabel(selectedFile.size)})
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label htmlFor="laudoUrl" className="block text-sm font-medium text-gray-700">Link externo do Laudo (Opcional)</label>
